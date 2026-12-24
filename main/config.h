@@ -1,0 +1,77 @@
+#pragma once
+#include "sdkconfig.h"
+#if CONFIG_BRIDGE_EXP_IDENTITY
+#define BRIDGE_IDENTITY_NAME "PLAYSTATION(R)3 Controller"
+#else
+#define BRIDGE_IDENTITY_NAME "Wireless Controller"
+#endif
+
+/* Project-wide constants for the Xbox One S -> PS3 Bluetooth bridge. */
+
+#define BRIDGE_FW_VERSION           "1.1"
+
+#define BRIDGE_DEVICE_NAME          BRIDGE_IDENTITY_NAME
+#define BRIDGE_MANUFACTURER_NAME    "Sony Computer Entertainment"
+
+/* DualShock 3 identity (USB VID/PID/version reported through SDP/DIP). */
+#define PS3_VENDOR_ID               0x054C
+#define PS3_PRODUCT_ID              0x0268
+#define PS3_VERSION                 0x0101
+#define PS3_SDP_NAME                BRIDGE_IDENTITY_NAME
+#define PS3_SDP_PROVIDER            "Sony Computer Entertainment"
+
+/* Class of Device: service=1 (positioning), major=5 (peripheral), minor=2 (gamepad) */
+#define PS3_COD_SERVICE             1
+#define PS3_COD_MAJOR               5
+#define PS3_COD_MINOR               2
+
+/* Serial diagnostic commands */
+#define DIAG_UART_BAUD              115200
+#define DIAG_LINE_MAX               128
+
+/* PS3 input reporting */
+#define PS3_INPUT_PERIOD_MS         8       /* rate cap; changed state wakes TX */
+#define PS3_IDLE_HEARTBEAT_MS       100     /* avoid filling BT with identical input */
+#define PS3_PRE_INPUT_PERIOD_MS     20      /* pre-F4 startup burst pacing */
+#define PS3_INITIAL_BURST_COUNT     3
+#define PS3_F4_TIMEOUT_MS           5000
+#define PS3_RECONNECT_DELAY_MS      5000
+#define PS3_CONNECT_BACKOFF_MAX_MS  60000
+
+/* E5 only changes the BLE interval; reporting rate remains unchanged. */
+#if CONFIG_BRIDGE_EXP_BLE_15MS
+#define BRIDGE_BLE_INTERVAL_UNITS 12
+#else
+#define BRIDGE_BLE_INTERVAL_UNITS 24
+#endif
+
+/* Xbox scanning / reconnect */
+#define XBOX_INQUIRY_SECONDS        10
+#define XBOX_RECONNECT_DELAY_MS     3000
+#define XBOX_FIRST_INPUT_WARNING_MS 10000   /* diagnostic only; idle HID is valid */
+
+/* FreeRTOS task parameters. BT controller/Bluedroid retain core 0 and SDK
+ * priorities. Application work uses core 1 (core 0 on a single-core build). */
+#define BRIDGE_APP_TASK_CORE         ((portNUM_PROCESSORS > 1) ? 1 : 0)
+#define MAIN_TASK_STACK             4096
+#define MAIN_TASK_PRIO              5
+#define PS3_TX_TASK_STACK           4096
+#define PS3_TX_TASK_PRIO            6
+#define XBOX_TASK_STACK             4096
+#define XBOX_TASK_PRIO              4
+#define DIAG_TASK_STACK             4096
+#define DIAG_TASK_PRIO              3
+#define DISPLAY_TASK_STACK          4096
+#define DISPLAY_TASK_PRIO           2
+#define BUZZER_TASK_STACK           3072
+#define BUZZER_TASK_PRIO            3
+
+/* NVS namespace and keys */
+#define NVS_NAMESPACE               "ps3bridge"
+#define NVS_KEY_DEADZONE            "dz"
+#define NVS_KEY_TRIGGER_THRESH      "thr"
+#define NVS_KEY_SWAP_STICKS         "sws"
+#define NVS_KEY_SWAP_TRIGGERS       "swt"
+#define NVS_KEY_XBOX_MAC            "xmac"
+#define NVS_KEY_PS3_MAC             "pmac"
+#define NVS_KEY_PS3_REGISTERED      "preg"

@@ -1,0 +1,7 @@
+/build/
+/artifacts/
+/sdkconfig.old
+/managed_components/
+/dependencies.lock
+__pycache__/
+*.py[cod]

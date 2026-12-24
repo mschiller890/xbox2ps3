@@ -1,0 +1,202 @@
+# Controller mapping and configuration
+
+## Default Xbox One S → PS3 mapping
+
+| Xbox One S control | PS3 (emulated DualShock 3) | Notes |
+| --- | --- | --- |
+| Left stick X/Y | Left stick X/Y | 8-bit `0..255`, center `128` |
+| Right stick X/Y | Right stick X/Y | 8-bit `0..255`, center `128` |
+| LT (analog) | L2 pressure | 10-bit Xbox trigger → 8-bit PS3 pressure |
+| RT (analog) | R2 pressure | 10-bit Xbox trigger → 8-bit PS3 pressure |
+| LT past threshold | L2 digital button | threshold default `24/255` |
+| RT past threshold | R2 digital button | threshold default `24/255` |
+| LB | L1 | pressure byte is `0xFF` when pressed |
+| RB | R1 | pressure byte is `0xFF` when pressed |
+| A | Cross (✕) | |
+| B | Circle (○) | |
+| X | Square (□) | |
+| Y | Triangle (△) | |
+| D-pad up/down/left/right | D-pad | 8-way hat expanded to PS3 button bits; diagonal presses both |
+| D-pad | D-pad pressure bytes | `0xFF` when that direction is pressed |
+| View / Back | Select | bit `0x01` of PS3 button byte 2 |
+| Menu / Start | Start | bit `0x08` of PS3 button byte 2 |
+| Guide (Xbox button) | PS button | report ID `2` on Xbox BT, or Guide bit in newer report ID `1` |
+| L3 (left stick click) | L3 | |
+| R3 (right stick click) | R3 | |
+| Share (Series controllers only) | not separately mapped | newer report byte 15 bit 0 is treated as View/Back for Xbox One S compatibility |
+
+The Xbox One S model 1708 has no Share button. PS3 rumble/output reports
+(`0x01` output) are accepted and logged but LEDs/rumble are not yet driven.
+
+## Native and generic HID reports
+
+Before a native DS3 F4 enable request, reports use the PS3 generic-HID button
+order: Square, Cross, Circle, Triangle, L1, R1, L2, R2, Select, Start, L3, R3,
+PS (bits 0 through 12). D-pad uses an advertised four-bit hat in report byte 5,
+with 0–7 clockwise from up and 8 neutral. Axes remain in bytes 6–9, and report
+length remains 49 bytes including ID. If F4 enables native DS3, the original
+Sony button/pressure layout is used instead. Generic hosts may not support
+native DS3 pressure, PS-button functions, rumble or player assignment.
+
+This corrects the observed L3→Cross and R3→Circle mismatch caused by sending
+Sony's native bit order to the generic HID path. The numbering is corroborated
+by [ps3-usb-hid](https://github.com/jiggak/ps3-usb-hid/blob/master/src/twelve.c).
+The descriptor now advertises the D-pad hat; if the console caches the old
+one, remove the adapter's Wireless Controller registration and register again.
+Guide bits embedded in Xbox report 1 are preserved through controller mapping,
+as are separate report-2 Guide updates. Verbose report logging remains off.
+
+## Stick conversion
+
+Input axes are 16-bit little-endian values from the Xbox report, nominally
+`0..65535` with center around `32767`.
+
+For each axis independently:
+
+1. `x = raw - 32767`, clamped to `[-32767, +32767]`.
+2. `dz = round(deadzone_percent * 32767 / 100)`.
+3. If `|x| <= dz`, output `128` (center).
+4. Otherwise `mag = round((|x| - dz) * 128 / (32767 - dz))`, clamped to
+   `0..128`.
+5. Output is `128 + mag` for positive and `128 - mag` for negative, clamped
+   to `0..255`.
+
+The deadzone is per-axis (not radial). Default deadzone is **10%**, range
+`0..40` (values above 40 are clamped to 40). Zero deadzone gives full range
+with a single center point.
+
+## Trigger conversion
+
+Xbox Bluetooth triggers are 10-bit values (`0..1023`):
+
+- Analog PS3 L2/R2 pressure: `round(raw_10bit * 255 / 1023)` (implemented as
+  `(raw * 255 + 511) / 1023`), so `0 → 0`, `512 → 128`, `1023 → 255`.
+- Digital L2/R2 button: set when the mapped 8-bit trigger value is
+  `>= trigger_threshold`. Default threshold is **24** (about 9% travel),
+  configurable `0..255`. A threshold of `0` makes L2/R2 always pressed.
+
+Trigger digital bits are derived after `swap_triggers`, so swapping triggers
+swaps both analog pressure and digital buttons.
+
+## Xbox Bluetooth report layouts
+
+`main/xbox_hid_parse.c` receives the payload **after** the report ID (ESP-IDF
+`esp_hidh` strips the report ID and provides it separately).
+
+### Report ID `1` — input state
+
+Common layout (little-endian):
+
+| Payload byte(s) | Meaning |
+| --- | --- |
+| `0..1` | Left stick X |
+| `2..3` | Left stick Y |
+| `4..5` | Right stick X |
+| `6..7` | Right stick Y |
+| `8..9` | LT, low 10 bits (`& 0x03FF`) |
+| `10..11` | RT, low 10 bits (`& 0x03FF`) |
+| `12` | D-pad hat: `0` neutral, `1` up, `2` up-right, `3` right, `4` down-right, `5` down, `6` down-left, `7` left, `8` up-left |
+
+Button bytes depend on payload length:
+
+- **Payload length 15** — legacy 16-byte packet including report ID (Xbox One
+  S firmware such as 3.1.1221):
+  - `13`: bit `0x01` A, `0x02` B, `0x04` X, `0x08` Y, `0x10` LB, `0x20` RB,
+    `0x40` View, `0x80` Menu.
+  - `14`: bit `0x01` L3, `0x02` R3.
+- **Payload length 16 or more** — newer 17+ byte packet including report ID
+  (firmware 4.8/5.x):
+  - `13`: bit `0x01` A, `0x02` B, `0x08` X, `0x10` Y, `0x40` LB, `0x80` RB.
+  - `14`: bit `0x04` View, `0x08` Menu, `0x10` Guide, `0x20` L3, `0x40` R3.
+  - `15`: bit `0x01` View/Back (older 17-byte packet); treated as View for
+    Xbox One S. Series X uses this bit for Share; it is still folded into
+    View/Select in this firmware.
+
+The parser tolerates a 14-byte payload (buttons parse, L3/R3 absent) and
+returns `XBOX_PARSE_SHORT` below 14 bytes.
+
+### Report ID `2` — Guide button
+
+Payload byte `0` bit `0` is the Guide state (`0x01` pressed, `0x00`
+released). It is tracked separately and merged into the report ID `1` button
+state so Guide stays held across normal input reports.
+
+### Report ID `4` — battery/status
+
+Payload byte `0` follows the SDL battery layout:
+
+- bits `1..0`: capacity code `0..3` (shown as `battery_capacity` in `status`)
+- bits `3..2`: `0` means charging/on USB (`battery_charging`)
+
+## PS3 input report format (49 bytes on the wire)
+
+The PS3 input report is built by `ps3_protocol_build_input_report()`:
+
+| Byte | Meaning |
+| --- | --- |
+| `0` | Report ID `0x01` |
+| `1` | `0x00` header |
+| `2` | Select `0x01`, L3 `0x02`, R3 `0x04`, Start `0x08`, D-pad Up `0x10`, Right `0x20`, Down `0x40`, Left `0x80` |
+| `3` | L2 `0x01`, R2 `0x02`, L1 `0x04`, R1 `0x08`, Triangle `0x10`, Circle `0x20`, Cross `0x40`, Square `0x80` |
+| `4` | PS button `0x01` |
+| `6..9` | Left X, Left Y, Right X, Right Y (`0..255`, center `128`) |
+| `14..17` | D-pad pressure Up, Right, Down, Left (`0xFF`/`0x00`) |
+| `18..19` | L2, R2 analog pressure |
+| `20..21` | L1, R1 pressure (`0xFF`/`0x00`) |
+| `22..25` | Triangle, Circle, Cross, Square pressure (`0xFF`/`0x00`) |
+| `26..28` | `0x00` reserved |
+| `29` | `0x03` unplugged (Bluetooth) |
+| `30` | `0xEF` battery full/charged |
+| `31` | `0x16` Bluetooth connection |
+| `32..35` | `0x00` reserved |
+| `36..40` | `0x33 0x04 0x77 0x01 0xDE` fixed bytes from real DS3 captures |
+| `41..42` | Accel X (`0x02 0x35`) |
+| `43..44` | Accel Y (`0x02 0x08`) |
+| `45..46` | Accel Z (`0x01 0x94`) |
+| `47..48` | Gyro Z (`0x00 0x02`) |
+
+The firmware sends 3 reports immediately after the PS3 sends feature `0xF4`
+(enable), then one report every **40 ms (25 Hz)**.
+
+## PS3 feature reports
+
+Declared in the HID report descriptor and handled by `ps3_bt.c` /
+`ps3_protocol.c`:
+
+| Report ID | Direction | Payload | Notes |
+| --- | --- | --- | --- |
+| `0x01` | GET | 63 bytes | Capabilities block |
+| `0x02` | GET | 63 bytes | Pairing/calibration block |
+| `0xEE` | GET | 63 bytes | Zero block (`0xEE` first byte) |
+| `0xEF` | GET/SET | 63 bytes | Calibration A0/B0; SET byte 6 selects `0xA0` or `0xB0` |
+| `0xF2` | GET | 17 bytes | `FF FF 00 <local BT MAC> 00 03 50 81 D8 01 8A 13` |
+| `0xF4` | SET | — | Enable input reporting; starts TX |
+| `0xF5` | GET/SET | 7 bytes | `01 <host MAC>`; SET accepts `01 <mac>` or `01 00 <mac>` |
+| `0xF7` | GET | 11 bytes | Calibration block `00 02 EC 02 D4 01 05 FF 14 33 00` |
+| `0xF8` | GET | 4 bytes | Status `01 00 00 00` |
+| `0x01` output | OUTPUT | up to 48 bytes | LEDs/rumble accepted and logged/ignored |
+
+## Configuration commands
+
+Mapping settings are held in RAM immediately and persisted to NVS with
+`save` (namespace `ps3bridge`, keys `dz`, `thr`, `sws`, `swt`).
+
+```
+config                     # show current mapping
+deadzone <0-40>            # stick deadzone percent (default 10)
+threshold <0-255>          # analog trigger → L2/R2 digital threshold (default 24)
+swap_sticks [on|off]       # swap left/right sticks (and therefore LX/LY↔RX/RY)
+swap_triggers [on|off]     # swap LT/RT analog and digital
+save                       # persist mapping to NVS
+reset_config               # restore defaults (10%, 24, no swaps) and save
+```
+
+Notes:
+
+- `deadzone` and `threshold` take effect immediately, but need `save` to
+  survive reboot. `swap_*` also take effect immediately; use `save` to persist.
+- `deadzone` values outside `0..40` are rejected by the command; the mapping
+  code also clamps to 40.
+- `swap_sticks` swaps both X and Y axes between sticks.
+- Saved Xbox and PS3 Bluetooth addresses are separate NVS keys (`xmac`,
+  `pmac`) and are managed with `xbox forget` / `ps3 forget` / pairing.

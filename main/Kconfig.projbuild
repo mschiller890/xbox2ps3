@@ -1,0 +1,185 @@
+# Parsed before component Kconfigs: ESP-IDF otherwise defaults Wi-Fi on.
+# This bridge uses only BTDM and must never link the Wi-Fi driver.
+config ESP_WIFI_ENABLED
+    default n
+
+menu "Xbox-PS3 Bridge Bluetooth"
+    config BRIDGE_PS3_HID_STREAM_BEFORE_F4
+        bool "Send standard HID input while waiting for DS3 enable"
+        default y
+        help
+            Continue 25 Hz standard input reports on a connected HID link,
+            even if the host does not send the Sony F4 feature request.
+            This permits testing generic HID operation on the PS3. It never
+            marks DS3 initialization or player assignment complete by itself.
+
+    config BRIDGE_PS3_QUIESCE_XBOX_BLE
+        bool "Experimental Xbox BLE disconnect during PS3 setup"
+        depends on BT_BLE_ENABLED
+        default n
+        help
+            Warning: closing BLE can make the Xbox controller power off.
+            Disabled by default so PS3 setup retains a working Xbox link.
+            An active Xbox BLE link prevented initial PS3 Classic HID setup
+            on the tested board. Close it while the unconfirmed PS3 link is
+            setting up; saved pairing is retained and automatic Xbox reconnect
+            resumes after F4, setup warning, or PS3 disconnect. This does not
+            interrupt an already F4-confirmed PS3 session.
+endmenu
+
+menu "Xbox-PS3 Bridge Status Interface"
+
+    config BRIDGE_OLED_ENABLED
+        bool "Enable OLED status display"
+        default y
+        help
+            Enable the SSD1306/SH1106 I2C status display. When disabled, no
+            display task, framebuffer or I2C bus is created and the bridge
+            behaves exactly as before (serial console only).
+
+    config BRIDGE_OLED_I2C_ADDR
+        hex "OLED I2C address"
+        depends on BRIDGE_OLED_ENABLED
+        range 0x3C 0x3D
+        default 0x3C
+        help
+            Primary 7-bit I2C address of the OLED controller (0x3C or 0x3D).
+            The firmware probes this address first and then the other one.
+
+    choice BRIDGE_OLED_DRIVER
+        prompt "OLED controller type"
+        depends on BRIDGE_OLED_ENABLED
+        default BRIDGE_OLED_DRIVER_SSD1306
+        help
+            Select the 128x64 monochrome controller used by the panel.
+
+        config BRIDGE_OLED_DRIVER_SSD1306
+            bool "SSD1306 (128x64, page addressing)"
+
+        config BRIDGE_OLED_DRIVER_SH1106
+            bool "SH1106 (132x64 controller, 2-column offset)"
+    endchoice
+
+    config BRIDGE_OLED_SDA_GPIO
+        int "OLED I2C SDA GPIO"
+        depends on BRIDGE_OLED_ENABLED
+        default 21
+        range 0 39
+
+    config BRIDGE_OLED_SCL_GPIO
+        int "OLED I2C SCL GPIO"
+        depends on BRIDGE_OLED_ENABLED
+        default 22
+        range 0 39
+
+    config BRIDGE_SCREEN_ROTATE
+        bool "Enable automatic screen rotation"
+        depends on BRIDGE_OLED_ENABLED
+        default y
+        help
+            Cycle through the status screens automatically while no
+            notification is active. Can be toggled at runtime with the
+            serial command 'rot on|off'.
+
+    config BRIDGE_SCREEN_ROTATE_MS
+        int "Screen rotation interval (ms)"
+        depends on BRIDGE_SCREEN_ROTATE
+        default 5000
+        range 1000 60000
+
+    config BRIDGE_BUZZER_ENABLED
+        bool "Enable buzzer notifications"
+        default y
+        help
+            Enable the notification buzzer task. When disabled, no GPIO or
+            LEDC channel is configured and no buzzer task is created.
+
+    config BRIDGE_BUZZER_GPIO
+        int "Buzzer output GPIO"
+        depends on BRIDGE_BUZZER_ENABLED
+        default 18
+        range 0 39
+        help
+            GPIO connected to the buzzer driver input. Do not drive a
+            buzzer coil directly from an ESP32 pin; use a transistor/MOSFET
+            driver (see docs/WIRING.md for current limits).
+
+    choice BRIDGE_BUZZER_TYPE
+        prompt "Buzzer type"
+        depends on BRIDGE_BUZZER_ENABLED
+        default BRIDGE_BUZZER_TYPE_PASSIVE
+        help
+            Choose based on how the buzzer is actually built, never from
+            the polarity marking alone. Active buzzers contain their own
+            oscillator and are switched by GPIO level. Passive buzzers are
+            piezo/electromagnetic transducers that need a square wave from
+            LEDC. If unsure, test with 2 kHz PWM: a passive buzzer makes a
+            clear tone, an active one usually just clicks/whines.
+
+        config BRIDGE_BUZZER_TYPE_ACTIVE
+            bool "Active buzzer (GPIO on/off)"
+
+        config BRIDGE_BUZZER_TYPE_PASSIVE
+            bool "Passive buzzer (LEDC PWM tone)"
+    endchoice
+
+    config BRIDGE_BUZZER_DUTY_PERCENT
+        int "Passive buzzer PWM duty cycle (%)"
+        depends on BRIDGE_BUZZER_ENABLED && BRIDGE_BUZZER_TYPE_PASSIVE
+        default 50
+        range 10 90
+        help
+            PWM duty cycle for passive buzzers. 50% is loudest for a
+            piezo; lower values are quieter.
+
+    config BRIDGE_BUZZER_SOUNDS_ENABLED
+        bool "Enable notification sounds at boot"
+        depends on BRIDGE_BUZZER_ENABLED
+        default y
+        help
+            Initial state of the global sound enable flag. Sounds can be
+            toggled at runtime with the serial command 'sound on|off'.
+
+endmenu
+
+menu "Bridge latency investigation (no confirmed hardware fix)"
+config BRIDGE_LATENCY_TRACE
+    bool "Deferred latency trace and five-second statistics"
+    default y if COMPILER_OPTIMIZATION_DEBUG
+    default n
+config BRIDGE_LATENCY_RAW_EVENTS
+    bool "Print every timestamped trace event (serial output can perturb timing)"
+    depends on BRIDGE_LATENCY_TRACE
+    default n
+config BRIDGE_EXP_IDENTITY
+    bool "E1: PLAYSTATION(R)3 Controller identity name"
+    default n
+config BRIDGE_EXP_RESTORE_PM
+    bool "E2: restore stock power manager (baseline already disables it)"
+    default n
+config BRIDGE_EXP_DISABLE_SNIFF
+    bool "E2: mask sniff in PS3 link policy writes (internal IDF 5.5.7 ABI)"
+    default n
+config BRIDGE_EXP_QOS
+    bool "E3: override outgoing HID QoS"
+    default n
+config BRIDGE_EXP_QOS_LATENCY
+    int "E3 access latency (microseconds)"
+    depends on BRIDGE_EXP_QOS
+    range 1 1000000
+    default 10000
+config BRIDGE_EXP_QOS_RATE
+    int "E3 token rate (bytes/second)"
+    depends on BRIDGE_EXP_QOS
+    range 0 1000000
+    default 4900
+config BRIDGE_EXP_UNBOUNDED
+    bool "E4: disable outstanding bound (test only)"
+    default n
+config BRIDGE_EXP_LATEST_ONLY
+    bool "E4: drop stale button edges; retain only latest state"
+    default n
+config BRIDGE_EXP_BLE_15MS
+    bool "E5: request 15 ms BLE interval (pair with AUTO_LATENCY on/off)"
+    default n
+endmenu

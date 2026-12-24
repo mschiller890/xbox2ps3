@@ -20,9 +20,9 @@ void nvs_config_load_xbox_transport(bool *ble, uint8_t *addr_type);
 esp_err_t nvs_config_save_ps3_mac(const uint8_t mac[6]);
 esp_err_t nvs_config_forget_xbox_mac(void);
 esp_err_t nvs_config_forget_ps3_mac(void);
-/* True only after a PS3 completed registration/HID setup (F4 enable) with
- * the currently saved PS3 address.  Unregistered addresses are never paged
- * automatically so the PS3 can discover and register the bridge. */
+/* True after a PS3 completed registration/HID setup (F4 enable) with the
+ * currently saved PS3 address.  Used for setup timeout policy and status;
+ * automatic reconnect uses the saved address even before F4 confirmation. */
 bool nvs_config_ps3_registered(void);
 esp_err_t nvs_config_save_ps3_registered(bool registered);
 

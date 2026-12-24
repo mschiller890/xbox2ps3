@@ -182,20 +182,23 @@ registration uses the PS3 XMB Bluetooth device menu.
 
 ### PS3 reconnection after power cycles
 
-- Automatic paging requires a saved address and an F4-confirmed registration.
-  Retries back off from 5 to 60 seconds. A saved address by itself does not
-  establish that registration succeeded.
+- The last PS3 Bluetooth address is saved in NVS, and the bridge automatically
+  pages it after link loss or ESP32 reboot, just like the saved Xbox
+  controller. Retries back off from 5 to 60 seconds.
 - The PS3's Bluetooth address is captured from the incoming Classic ACL
-  connection when the PS3 connects to the bridge and is stored in NVS. The
-  console MAC can also be set manually with `ps3 connect <MAC>` if needed.
+  connection when the PS3 connects to the bridge. The console MAC can also be
+  set manually with `ps3 connect <MAC>` if needed.
 - After a PS3 power cycle, boot the PS3 and wait for it to bring up Bluetooth;
   the bridge's periodic page should reconnect. If the PS3 does not connect
-  automatically, remove/re-register the device in **Manage Bluetooth Devices**
-  or run `ps3 connect <PS3 MAC>`.
-- If a previously F4-confirmed PS3 connects but sends no F4 within 5 seconds,
-  the firmware disconnects for retry. An unregistered PS3 instead stays
-  connected in `DS3 INIT`, with one warning. This avoids interrupting initial
-  setup; it does not demonstrate controller support or gameplay acceptance.
+  automatically, confirm the saved MAC matches the console (`status`), remove
+  and re-register the device in **Manage Bluetooth Devices**, or run
+  `ps3 connect <PS3 MAC>`.
+- An F4-confirmed registration is tracked separately for setup timeout policy
+  and status; it is not required for automatic reconnect. If a previously
+  F4-confirmed PS3 connects but sends no F4 within 5 seconds, the firmware
+  disconnects for retry. A PS3 that has never sent F4 stays connected in
+  `DS3 INIT`, with one warning. This avoids interrupting initial setup; it does
+  not demonstrate controller support or gameplay acceptance.
 - To remove the saved PS3 address from the ESP32: `ps3 forget`. Also delete
   the device entry on the PS3 if you want a clean re-pair.
 

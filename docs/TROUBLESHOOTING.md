@@ -235,12 +235,14 @@ existing F4 path; verify generic input on the actual console separately.
   stack up (boot the console fully, not just standby).
 - The bridge captures the PS3's Bluetooth address from the incoming Classic
   ACL connection and saves it in NVS (`PS3: ps3_mac=...` in `status`). It pages
-  that address every 5 seconds when disconnected. If the PS3's address
-  changed (e.g., different console) use `ps3 connect <MAC>` with the new
-  console Bluetooth address, or forget/re-register.
+  that address automatically when disconnected (5-second initial delay, with
+  backoff up to 60 seconds), whether or not F4 registration was confirmed.
+  If the PS3's address changed (e.g., different console) use
+  `ps3 connect <MAC>` with the new console Bluetooth address, or
+  forget/re-register.
 - The PS3 side may need the device entry re-selected/reconnected once after a
   console power cycle; do not page the PS3 while it is fully powered off
-  beyond the normal 5-second retries (they simply time out).
+  beyond the normal retries (they simply time out).
 - Run `ps3 disconnect`/`ps3 forget` to clear stale state, then `reboot` the
   ESP32 and re-register.
 

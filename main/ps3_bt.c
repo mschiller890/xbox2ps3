@@ -326,16 +326,16 @@ void ps3_bt_on_gap_event(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *par
              * open by several seconds and prevented the F4 handshake. */
             xbox_bt_set_inquiry_paused(true);
             /* A Classic ACL connection that is not our paired Xbox is almost
-             * certainly the PS3.  Remember it so outbound reconnect works
-             * after PS3 power cycles.  A new/incoming PS3 starts in passive
-             * registration mode until F4 confirms the DS3 handshake. */
+             * certainly the PS3. Remember it so the last PS3 is paged
+             * automatically after link loss or reboot, whether or not F4
+             * registration has been confirmed. */
             portENTER_CRITICAL(&s_mux);
             bool changed = !s_ctx.has_target || memcmp(s_ctx.target, bda, 6) != 0;
             if (changed) {
                 memcpy(s_ctx.target, bda, 6);
                 s_ctx.has_target = true;
                 s_ctx.registered = false;
-                s_ctx.want_connect = false;
+                s_ctx.want_connect = true;
                 s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
             }
             bool known_registered = s_ctx.registered;
@@ -581,8 +581,8 @@ static void ps3_task(void *arg)
                 bump_retry_backoff();
             }
             if (!s_ctx.registered && !s_ctx.want_connect) {
-                /* Unregistered PS3: stay passively discoverable for another
-                 * registration attempt instead of paging it. */
+                /* No reconnect requested (for example after a manual
+                 * disconnect): stay passively discoverable. */
                 adapter_status_on_ps3_discoverable();
             }
             ESP_LOGW(TAG, "PS3 HID disconnected reason=%d", s_disconnect_status);
@@ -823,16 +823,17 @@ esp_err_t ps3_bt_start(void)
         memcpy(s_ctx.target, pmac, 6);
         s_ctx.has_target = true;
         s_ctx.registered = registered;
-        s_ctx.want_connect = registered;
+        s_ctx.want_connect = true;
         s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
         bridge_set_ps3_mac(pmac);
         adapter_status_set_ps3_mac(pmac);
         if (registered) {
-            ESP_LOGI(TAG, "Stored PS3 address " ESP_BD_ADDR_STR " (registered; will reconnect)",
+            ESP_LOGI(TAG, "Stored PS3 address " ESP_BD_ADDR_STR
+                     " (registered; will reconnect automatically)",
                      ESP_BD_ADDR_HEX(pmac));
         } else {
             ESP_LOGI(TAG, "Stored PS3 address " ESP_BD_ADDR_STR
-                     " (not registered; passive discoverable, no auto-paging)",
+                     " (not F4-confirmed; will reconnect automatically)",
                      ESP_BD_ADDR_HEX(pmac));
         }
     }

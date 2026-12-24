@@ -315,11 +315,13 @@ snapshot.
   reports. Bluetooth supervision/HID close events handle actual link loss. If
   the stored controller cannot be reached after 3 retries, periodic inquiry
   scans also run so a controller in pairing mode can be discovered.
-- **PS3:** saves the PS3 address, but only automatically reconnects after an
-  F4-confirmed registration (with retry backoff). During initial registration,
-  missing F4 after 5 seconds produces one warning and keeps the HID link open;
-  it does not mark the adapter ready. For previously confirmed registrations,
-  missing F4 still closes the link for recovery.
+- **PS3:** saves the last PS3 address in NVS and automatically pages it after
+  link loss or reboot, just like the saved Xbox controller, with retry
+  backoff. An F4-confirmed registration is tracked separately for setup timeout
+  policy and status; it is not required for automatic reconnect. During initial
+  registration, missing F4 after 5 seconds produces one warning and keeps the
+  HID link open; it does not mark the adapter ready. For previously confirmed
+  registrations, missing F4 still closes the link for recovery.
 - **Boot:** both roles start independently; a failure in one role is logged
   without blocking the other. Bluetooth callbacks only set flags/notify tasks;
   HID open/close, scanning, retries and report transmission happen in

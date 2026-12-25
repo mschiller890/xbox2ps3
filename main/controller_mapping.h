@@ -9,8 +9,8 @@ extern "C" {
 
 void controller_mapping_default_config(controller_mapping_config_t *cfg);
 
-/* Convert raw unsigned 16-bit stick axis to PS3-style 0..255 with deadzone. */
-uint8_t controller_map_axis(uint16_t raw, uint8_t deadzone_percent);
+/* PS3 wire-width conversion only: retain raw bits 15..8. */
+uint8_t controller_map_axis(uint16_t raw);
 
 /* Convert raw 10-bit trigger value to 0..255. */
 uint8_t controller_map_trigger(uint16_t raw_10bit);

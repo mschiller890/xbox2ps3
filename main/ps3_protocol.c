@@ -191,7 +191,7 @@ void ps3_protocol_build_input_report(const controller_state_t *state,
 
     /* Byte 29: 0x03 = unplugged (BT); byte 30: battery status */
     r[29] = 0x03;
-    r[30] = 0xEF; /* charged / full = 0xEF */
+    r[30] = state ? state->battery_status : 0; /* no fabricated full charge */
     /* Byte 31: 0x16 = BT connection */
     r[31] = 0x16;
 
@@ -230,6 +230,12 @@ void ps3_protocol_build_generic_input_report(const controller_state_t *state,
     out[2] = (uint8_t)buttons;
     out[3] = (uint8_t)(buttons >> 8);
     out[4] = 0;
+    /* Bridge generic-wire version, in opaque vendor bytes. The PS3 plugin
+     * uses this tag to avoid interpreting a post-F4 native Sony report as
+     * generic button numbering (where byte 3 bit 4 is Guide). */
+    out[26] = 0x58; /* X */
+    out[27] = 0x42; /* B */
+    out[28] = 1;
     const uint32_t dpad = b & (CTRL_BTN_DPAD_UP | CTRL_BTN_DPAD_RIGHT |
                                CTRL_BTN_DPAD_DOWN | CTRL_BTN_DPAD_LEFT);
     switch (dpad) {

@@ -30,13 +30,18 @@
 #define DIAG_LINE_MAX               128
 
 /* PS3 input reporting */
-#define PS3_INPUT_PERIOD_MS         8       /* rate cap; changed state wakes TX */
+#define PS3_INPUT_PERIOD_MS         8       /* idle/startup cadence; fresh bounded input bypasses */
 #define PS3_IDLE_HEARTBEAT_MS       100     /* avoid filling BT with identical input */
+#define PS3_POLL_INTERVAL_SLOTS     8       /* request 5 ms Classic master polling */
+#define PS3_QOS_SETTLE_MS           200     /* request after HID setup, once per link */
 #define PS3_PRE_INPUT_PERIOD_MS     20      /* pre-F4 startup burst pacing */
 #define PS3_INITIAL_BURST_COUNT     3
 #define PS3_F4_TIMEOUT_MS           5000
 #define PS3_RECONNECT_DELAY_MS      5000
 #define PS3_CONNECT_BACKOFF_MAX_MS  60000
+/* Forced low-latency Xbox BLE timing: 7.5 ms interval, 1 s supervision. */
+#define BRIDGE_BLE_FAST_INTERVAL_UNITS 6
+#define BRIDGE_BLE_FAST_TIMEOUT_UNITS  100
 
 /* E5 only changes the BLE interval; reporting rate remains unchanged. */
 #if CONFIG_BRIDGE_EXP_BLE_15MS
@@ -68,9 +73,7 @@
 
 /* NVS namespace and keys */
 #define NVS_NAMESPACE               "ps3bridge"
-#define NVS_KEY_DEADZONE            "dz"
 #define NVS_KEY_TRIGGER_THRESH      "thr"
-#define NVS_KEY_SWAP_STICKS         "sws"
 #define NVS_KEY_SWAP_TRIGGERS       "swt"
 #define NVS_KEY_XBOX_MAC            "xmac"
 #define NVS_KEY_PS3_MAC             "pmac"

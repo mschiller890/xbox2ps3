@@ -7,6 +7,18 @@ static uint16_t rd_u16_le(const uint8_t *p)
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
+bool xbox_apply_battery_percent(xbox_raw_state_t *state, uint8_t percent)
+{
+    if (!state || percent > 100) return false;
+    state->battery_valid = true;
+    state->battery_online = true;
+    state->battery_percent = percent;
+    state->battery_percent_exact = true;
+    state->battery_capacity = percent <= 10 ? 0 : percent <= 40 ? 1 : percent <= 70 ? 2 : 3;
+    /* BAS does not report power source/charging; retain only known HID data. */
+    return true;
+}
+
 uint32_t xbox_dpad_hat_to_buttons(uint8_t hat)
 {
     switch (hat & 0x0Fu) {
@@ -28,10 +40,10 @@ void xbox_raw_state_reset(xbox_raw_state_t *state)
         return;
     }
     memset(state, 0, sizeof(*state));
-    state->lx = 32767;
-    state->ly = 32767;
-    state->rx = 32767;
-    state->ry = 32767;
+    state->lx = 32768;
+    state->ly = 32768;
+    state->rx = 32768;
+    state->ry = 32768;
 }
 
 xbox_parse_result_t xbox_hid_parse_report(uint8_t report_id, const uint8_t *data,
@@ -151,6 +163,11 @@ xbox_parse_result_t xbox_hid_parse_report(uint8_t report_id, const uint8_t *data
         /* Matches SDL's HandleBatteryState: bits 1..0 capacity 0..3,
          * bits 3..2 == 0 means powered/charging on USB. */
         state->battery_capacity = flags & 0x03u;
+        /* Coarse Xbox levels, matching SDL/GameInput; not measured percent. */
+        static const uint8_t estimate[] = {10, 40, 70, 100};
+        state->battery_percent = estimate[state->battery_capacity];
+        state->battery_percent_exact = false;
+        state->battery_power_known = true;
         state->battery_charging = ((flags & 0x0Cu) == 0);
         state->battery_online = true;
         state->battery_valid = true;

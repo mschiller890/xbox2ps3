@@ -21,7 +21,12 @@ CFLAGS="-std=c11 -Wall -Wextra -Werror -O2 -g"
 
 "$OUT/test_main"
 python3 "$SCRIPT_DIR/test_ble_recovery.py"
+python3 "$SCRIPT_DIR/test_battery.py"
 
 python3 "$SCRIPT_DIR/test_latency.py"
+python3 "$SCRIPT_DIR/test_tx_gate.py"
+python3 "$SCRIPT_DIR/test_ps3_qos.py"
+
+python3 "$SCRIPT_DIR/test_latency_trace.py"
 
 python3 "$SCRIPT_DIR/test_diagnostics.py"

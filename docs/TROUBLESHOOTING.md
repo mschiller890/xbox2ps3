@@ -13,7 +13,7 @@ Load the ESP-IDF environment first:
 
 ```sh
 source ~/esp-idf/export.sh
-cd Xbox-PS3-ESP32
+cd xbox2ps3
 idf.py build
 ```
 
@@ -275,6 +275,14 @@ save
 
 Analog pressure is always sent to PS3 bytes 18/19 (L2/R2), independent of the
 digital threshold.
+
+### Stick response feels weak outside the deadzone
+
+Compare `saturation 80` with `saturation 100` (the unchanged linear default).
+Lower saturation reaches full output sooner, trading travel resolution for
+larger output at partial deflection. It does not alter report timing and does
+not establish the cause of a game's deadzone. `save` persists the selected
+value; `reset_config` restores saturation 100 along with the other defaults.
 
 ### Sticks/triggers swapped
 

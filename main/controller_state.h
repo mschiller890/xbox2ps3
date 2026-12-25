@@ -82,6 +82,8 @@ void bridge_reset_input_mailbox(void);
 
 void bridge_copy_controller_state(controller_state_t *out);
 void bridge_get_snapshot(bridge_snapshot_t *out);
+/* BLE battery metadata; does not count as a controller-input timing sample. */
+void bridge_set_xbox_battery_percent(uint8_t percent);
 
 /* Local RX-to-HID-submission timing, not Bluetooth delivery/PS3 acceptance. */
 void bridge_note_ps3_forwarding(uint32_t sequence, uint32_t received_ms,

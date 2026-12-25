@@ -19,7 +19,7 @@ version, PS3 model/firmware, and serial log file for every test run.
 - [ ] USB cable + computer with serial monitor at 115200 8N1.
 - [ ] Log capture command ready, e.g.:
 
-      cd Xbox-PS3-ESP32
+      cd xbox2ps3
       source ~/esp-idf/export.sh
       idf.py -p /dev/ttyUSB0 monitor | tee /tmp/opencode/xbox_ps3_hw_test.log
 

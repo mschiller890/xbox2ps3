@@ -11,6 +11,7 @@
 
 static const char *TAG = "xbox_ble";
 static volatile bool s_ready;
+static volatile bool s_scanning;
 
 esp_err_t xbox_ble_request_interval(uint16_t units)
 {
@@ -25,6 +26,22 @@ esp_err_t xbox_ble_request_interval(uint16_t units)
     return err;
 }
 
+esp_err_t xbox_ble_request_fast_interval(const uint8_t bda[6])
+{
+    if (!bda) return ESP_ERR_INVALID_ARG;
+    esp_ble_conn_update_params_t timing = {
+        .min_int = BRIDGE_BLE_FAST_INTERVAL_UNITS,
+        .max_int = BRIDGE_BLE_FAST_INTERVAL_UNITS,
+        .latency = 0,
+        .timeout = BRIDGE_BLE_FAST_TIMEOUT_UNITS,
+    };
+    memcpy(timing.bda, bda, sizeof(timing.bda));
+    esp_err_t err = esp_ble_gap_update_conn_params(&timing);
+    ESP_LOGI(TAG, "Xbox BLE fast interval units=%u timeout=%u: %s",
+             timing.min_int, timing.timeout, esp_err_to_name(err));
+    return err;
+}
+
 static void gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 {
     switch (event) {
@@ -34,12 +51,14 @@ static void gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *para
         break;
     case ESP_GAP_BLE_SCAN_START_COMPLETE_EVT:
         if (param->scan_start_cmpl.status != ESP_BT_STATUS_SUCCESS) {
+            s_scanning = false;
             ESP_LOGW(TAG, "BLE scan start failed status=%d", param->scan_start_cmpl.status);
             xbox_bt_on_ble_scan_done();
         }
         break;
     case ESP_GAP_BLE_SCAN_RESULT_EVT:
         if (param->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
+            s_scanning = false;
             xbox_bt_on_ble_scan_done();
         } else if (param->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT &&
                    xbox_ble_advertisement_matches(param->scan_rst.ble_adv,
@@ -53,6 +72,7 @@ static void gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *para
         }
         break;
     case ESP_GAP_BLE_SCAN_STOP_COMPLETE_EVT:
+        s_scanning = false;
         xbox_bt_on_ble_scan_done();
         break;
     case ESP_GAP_BLE_SEC_REQ_EVT:
@@ -130,5 +150,15 @@ esp_err_t xbox_ble_init(void)
 }
 
 bool xbox_ble_ready(void) { return s_ready; }
-esp_err_t xbox_ble_scan_start(void) { return esp_ble_gap_start_scanning(8); }
-void xbox_ble_scan_stop(void) { esp_ble_gap_stop_scanning(); }
+esp_err_t xbox_ble_scan_start(void)
+{
+    esp_err_t err = esp_ble_gap_start_scanning(8);
+    if (err == ESP_OK) s_scanning = true;
+    return err;
+}
+esp_err_t xbox_ble_scan_stop(void)
+{
+    if (!s_scanning) return ESP_OK;
+    s_scanning = false;
+    return esp_ble_gap_stop_scanning();
+}

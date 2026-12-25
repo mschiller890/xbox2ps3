@@ -248,9 +248,10 @@ The following targeted changes were implemented:
   console task at 2 Hz. Xbox reception and PS3 forwarding do no report formatting
   or console printing, even when sampled report diagnostics are enabled.
 - Bluedroid/controller keep their SDK priorities and core 0 affinity. The PS3
-  task is pinned to core 1 at priority 6; OLED/console/buzzer use the same core
-  at lower priorities. No Bluetooth task priority is overridden. A single-core
-  build falls back to core 0.
+  task is pinned to core 1 at priority 6, and the Xbox task is pinned to core 1
+  at priority 4; OLED/console/buzzer use the same core at lower priorities.
+  No Bluetooth task priority is overridden. A single-core build falls back to
+  core 0.
 - Parsing/mapping publishes state under the existing short mutex, releases it,
   batches its timing updates under one recorder lock, then notifies the TX task.
   Configuration changes and Xbox disconnects also wake TX. No new controller
@@ -313,3 +314,72 @@ causes the delay. The targeted outstanding check is the already implemented
 Classic QoS/poll-interval request, followed by examining why native DS3 enable
 is not negotiated. This review changed no running firmware, pairing, identity,
 report descriptor or plugin, and opened no serial monitor.
+
+## Fresh-input scheduling
+
+In the default bounded, changes-only mode, a new input sequence bypasses the
+8 ms reporting interval as soon as the previous report reaches L2CAP handoff.
+This removes up to one reporting interval of intentional local waiting. The
+same rule applies to standard HID streaming before Sony F4. Startup/idle
+reports and unbounded or periodic diagnostic modes retain interval pacing.
+Congestion clearance wakes TX immediately; only one report remains outstanding.
+This change does not remove radio scheduling or PS3 processing time; measure
+RX-to-handoff and gameplay latency on hardware before claiming an improvement.
+
+## Controller completion bound
+
+L2CAP `tx_complete` in Basic Mode fires when an SDU leaves its channel queue,
+before it reaches the radio controller. It cannot bound the controller's ACL
+buffers. The fresh-input scheduling change therefore needed a second bound.
+
+The bounded transmit path now closes a gate before `L2CA_DataWrite`, snapshots
+the PS3 link's controller outstanding count and channel/link queue depths using
+the pinned ESP-IDF 5.5.7 types, and rechecks after the SDK processes each HCI
+Number Of Completed Packets event. Application tasks only read an atomic count.
+A completion for another link cannot reopen a busy PS3 gate. Disconnect clears
+the tracked CID. The latest unsent controller state overwrites the single slot
+while waiting, rather than adding reports behind older controller traffic.
+`latency` now reports `PS3 ACL backlog` separately from software handoff timing.
+
+Controller completion is flow-control evidence, not proof of game consumption.
+A short motion entirely between transmissions may still be coalesced; the
+bridge does not replay an old-motion FIFO to preserve every intermediate frame.
+Stick shaping was also removed at the user's request; axes now use `raw >> 8`.
+No end-to-end gameplay improvement is claimed without a PS3 test.
+
+## Gameplay performance build and PS3 poll request
+
+The gameplay build now selects compiler performance optimization, 240 MHz CPU,
+and `BRIDGE_LATENCY_TRACE=n`. Quiet mode also guards all trace worker output
+when tracing is explicitly enabled, including raw events and periodic summaries.
+The controller configuration retains SDK/Kconfig connection counts (two Classic
+ACL connections, zero synchronous audio connections) rather than overriding them.
+Raw stick conversion and the one-outstanding-controller-report bound remain.
+
+After each HID connection settles for 200 ms, the bridge requests Classic QoS
+with `t_poll=8` slots (5 ms) using `esp_bt_gap_set_qos`. It requests once per link,
+keeps the HID link open on failure, and exposes the queued API result separately
+from asynchronous status and returned poll slots. `ps3 qos 8|16|64` uses the same
+accounting for manual comparison. A successful request alone does not establish
+the PS3 master's actual radio schedule or end-to-end response latency.
+
+`PS3 controller/queue busy` measures the time from gate closure until that link's
+controller credits and software queues drain. Together with RX-to-handoff, this
+distinguishes controller flow-control waiting from the earlier software dequeue
+measurement. Disconnect does not record a successful controller completion.
+
+The live pre-change capture in `artifacts/ps3-latency-live-current.txt` saw Xbox
+input at roughly 36 ms intervals but no connected PS3 HID link after the monitor
+reset the board. The subsequent QoS probe could not run against a connected PS3.
+Those captures cannot substantiate a latency improvement. Reconnect PS3 before
+collecting a loaded before/after comparison. Opening serial via pyserial can
+toggle reset pins; use a reader that leaves DTR/RTS untouched for follow-up.
+
+The performance firmware was built and flashed with all image hashes verified.
+`artifacts/ps3-performance-live.txt` confirms `CPU=240 MHz`, raw sticks, a ready
+Bluetooth stack and an Xbox HID connection. After serial startup settled, a
+six-second observation produced zero spontaneous UART bytes. PS3 HID remained
+disconnected, so there is no accepted QoS result or loaded timing result yet.
+`artifacts/ps3-performance-manifest.json` records the flashed binary SHA-256.
+All host regression suites, the quiet trace-output test, controller busy-time
+accounting, and QoS scheduling/failure/reconnect tests pass.

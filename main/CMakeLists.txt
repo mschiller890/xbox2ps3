@@ -16,6 +16,7 @@ idf_component_register(
         "xbox_ble.c"
         "xbox_discovery.c"
         "ps3_bt.c"
+        "ps3_tx_gate.c"
         "diagnostics.c"
         "adapter_events.c"
         "status/adapter_status.c"
@@ -49,6 +50,7 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE
     "-Wl,--wrap=L2CA_Register"
     "-Wl,--wrap=L2CA_ConnectReq"
     "-Wl,--wrap=L2CA_DataWrite"
+    "-Wl,--wrap=l2c_link_process_num_completed_pkts"
     "-Wl,--wrap=HID_DevSendReport"
     "-Wl,--wrap=btsnd_hcic_rmt_features_req"
     "-Wl,--wrap=btsnd_hcic_rmt_ext_features"
@@ -68,5 +70,7 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE
 target_include_directories(${COMPONENT_LIB} PRIVATE
     "$ENV{IDF_PATH}/components/bt/common/include"
     "$ENV{IDF_PATH}/components/bt/host/bluedroid/stack/include"
+    "$ENV{IDF_PATH}/components/bt/host/bluedroid/stack/l2cap/include"
+    "$ENV{IDF_PATH}/components/bt/host/bluedroid/hci/include"
     "$ENV{IDF_PATH}/components/bt/host/bluedroid/common/include"
     "$ENV{IDF_PATH}/components/bt/common/osi/include")

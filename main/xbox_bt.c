@@ -5,10 +5,12 @@
 #include <string.h>
 
 #include "adapter_status.h"
+#include "bt_glue.h"
 #include "config.h"
 #include "controller_state.h"
 #include "diagnostics.h"
 #include "nvs_config.h"
+#include "ps3_bt.h"
 #include "xbox_hid_parse.h"
 #include "xbox_ble.h"
 
@@ -279,6 +281,27 @@ static void xbox_hidh_event(void *handler_args, esp_event_base_t base, int32_t i
              * the worker may consume OPEN after the first input event. */
             s_received_input = false;
             s_ctx.dev = param->open.dev;
+            if (esp_hidh_dev_transport_get(param->open.dev) == ESP_HID_TRANSPORT_BLE) {
+                const uint8_t *bda = esp_hidh_dev_bda_get(param->open.dev);
+                uint8_t target[6];
+                if (!bda && xbox_bt_has_target(target)) bda = target;
+                if (bda && ps3_bt_link_active()) {
+                    /* Shared-radio coexistence: 7.5 ms BLE starves the Classic
+                     * PS3 ACL/L2CAP link. Keep the ordinary interval while a
+                     * PS3 registration/session is active. */
+                    uint8_t target_bda[6];
+                    if (xbox_bt_has_target(target_bda)) {
+                        (void)xbox_ble_request_interval(BRIDGE_BLE_INTERVAL_UNITS);
+                    }
+                    ESP_LOGI(TAG, "Xbox BLE open: PS3 link active; keeping ordinary interval");
+                } else if (bda) {
+                    esp_err_t err = xbox_ble_request_fast_interval(bda);
+                    if (err != ESP_OK) {
+                        ESP_LOGW(TAG, "Xbox BLE 7.5 ms interval request failed: %s",
+                                 esp_err_to_name(err));
+                    }
+                }
+            }
             s_open_ok = true;
         } else {
             s_open_failed = true;
@@ -318,7 +341,7 @@ static void xbox_hidh_event(void *handler_args, esp_event_base_t base, int32_t i
     }
 
     case ESP_HIDH_BATTERY_EVENT:
-        ESP_LOGI(TAG, "Xbox battery level: %u%%", param->battery.level);
+        bridge_set_xbox_battery_percent(param->battery.level);
         break;
 
     default:
@@ -446,6 +469,7 @@ static void handle_events(void)
         bridge_set_xbox_connected(true);
         bridge_set_xbox_hid_open(true);
         adapter_status_on_xbox_connected();
+        bt_glue_update_radio_scan();
         ESP_LOGI(TAG, "Xbox HID open (HID reports flowing; first report may take a moment)");
 
     }
@@ -478,6 +502,7 @@ static void handle_events(void)
         bridge_set_xbox_hid_open(false);
         bridge_set_xbox_connected(false);
         adapter_status_on_xbox_disconnected(s_close_status);
+        bt_glue_update_radio_scan();
         ESP_LOGW(TAG, "Xbox HID closed status=%d", s_close_status);
         s_ctx.last_report_ms = 0;
     }
@@ -689,8 +714,8 @@ esp_err_t xbox_bt_start(void)
         return err;
     }
 
-    BaseType_t ok = xTaskCreate(xbox_task, "xbox_bt", XBOX_TASK_STACK, NULL,
-                                XBOX_TASK_PRIO, &s_task);
+    BaseType_t ok = xTaskCreatePinnedToCore(xbox_task, "xbox_bt", XBOX_TASK_STACK, NULL,
+                                XBOX_TASK_PRIO, &s_task, BRIDGE_APP_TASK_CORE);
     if (ok != pdPASS) {
         adapter_status_set_xbox_host_init(false, ESP_ERR_NO_MEM);
         return ESP_ERR_NO_MEM;

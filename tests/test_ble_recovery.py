@@ -87,6 +87,8 @@ static void adapter_status_on_ps3_failed(int reason, bool pairing) {
 #define ESP_ERR_INVALID_ARG -10
 #define ESP_ERR_INVALID_STATE -11
 typedef struct { uint8_t bda[6]; uint16_t min_int, max_int, latency, timeout; } esp_ble_conn_update_params_t;
+#define BRIDGE_BLE_FAST_INTERVAL_UNITS 6
+#define BRIDGE_BLE_FAST_TIMEOUT_UNITS 100
 static bool timing_connected = true, timing_target = true;
 static int timing_requests, timing_result;
 static esp_ble_conn_update_params_t last_timing;
@@ -115,7 +117,7 @@ static void lock(void) {}
 static void unlock(void) {}
 static bool s_tx_stalled;
 static bool s_congested;
-static uint32_t s_pending_sequence, s_last_input_sequence;
+static uint32_t s_pending_sequence, s_last_input_sequence, s_last_submitted_sequence;
 static int64_t s_pending_received_us, s_next_tx_check_us;
 static bool s_retry_input;
 static int s_input_meta_mux;
@@ -131,7 +133,10 @@ static void latency_suppressed_stub(void) { suppressed_count++; }
 #define latency_suppressed latency_suppressed_stub
 static int64_t s_last_submit_us;
 static int64_t esp_timer_get_time(void) { return (int64_t)fake_now * 1000; }
-static bool ps3_bt_get_bounded(void) { return false; }
+static bool test_bounded;
+static bool ps3_bt_get_bounded(void) { return test_bounded; }
+static uint32_t test_controller_pending;
+static uint32_t ps3_tx_gate_pending(void) { return test_controller_pending; }
 void latency_get_tx_state(latency_tx_state_t *out) { memset(out, 0, sizeof(*out)); }
 void latency_built(int64_t at) { (void)at; }
 void latency_sample(latency_metric_t m, int64_t us) { (void)m; (void)us; }
@@ -299,6 +304,16 @@ int main(void) {
     }
     timing_result = -7;
     assert(xbox_ble_request_interval(6) == -7 && timing_requests == 4);
+    /* Forced 7.5 ms open/auth path uses explicit BDA and 100 (1 s) timeout. */
+    uint8_t fast_bda[6] = {9,8,7,6,5,4};
+    timing_result = 0;
+    assert(xbox_ble_request_fast_interval(NULL) == ESP_ERR_INVALID_ARG);
+    assert(xbox_ble_request_fast_interval(fast_bda) == ESP_OK);
+    assert(timing_requests == 5 && last_timing.min_int == 6 && last_timing.max_int == 6);
+    assert(last_timing.latency == 0 && last_timing.timeout == 100);
+    assert(last_timing.bda[0] == 9 && last_timing.bda[5] == 4);
+    timing_result = -8;
+    assert(xbox_ble_request_fast_interval(fast_bda) == -8 && timing_requests == 6);
     /* Local timing samples each input once and handles millisecond wrap. */
     bridge_note_ps3_forwarding(0, 0, 200, 1);
     assert(s_state.forwarding_samples == 0);
@@ -316,14 +331,14 @@ int main(void) {
     s_congested = true;
     assert(!send_input_report(true) && input_writes == 0);
     s_congested = false;
-    for (int i = 0; i < 10; i++) assert(send_input_report(true));
+    for (int i = 0; i < 10; i++) { assert(send_input_report(true)); fake_now += 8; }
     assert(input_writes == 10 && reports_sent == 10 && ready_events == 0);
     assert(generic_builds == 10 && native_builds == 0);
     assert(s_state.forwarding_samples == 1 && s_state.forwarding_age_last_ms == 2);
     assert(s_ctx.post_f4_sent == 0 && !s_ctx.p2_signaled);
     assert(!send_input_report(false) && input_writes == 10);
     s_ctx.enabled = true;
-    for (int i = 0; i < 3; i++) assert(send_input_report(false));
+    for (int i = 0; i < 3; i++) { assert(send_input_report(false)); fake_now += 8; }
     assert(ready_events == 1 && s_ctx.post_f4_sent == 3);
     assert(generic_builds == 10 && native_builds == 3);
     s_ctx.connected = false;
@@ -334,10 +349,27 @@ int main(void) {
     assert(!send_input_report(false) && input_writes == 13 && suppressed_count == 1);
     test_edge = true;
     assert(send_input_report(false) && input_writes == 14);
-    test_edge = false; s_retry_input = true;
+    test_edge = false; s_retry_input = true; fake_now += 8;
     assert(send_input_report(false) && input_writes == 15 && !s_retry_input);
     fake_now += PS3_IDLE_HEARTBEAT_MS;
     assert(send_input_report(false) && input_writes == 16);
+    /* Fresh samples bypass pacing after just 1 ms, including before F4. */
+    test_bounded = true;
+    for (int pre = 0; pre < 2; pre++) {
+        fake_now += 1; s_state.xbox_reports++;
+        memset(&s_pacer, 0, sizeof(s_pacer));
+        assert(send_input_report(pre) && input_writes == 17 + pre);
+        assert(!send_input_report(pre)); /* no fresh sample, preserve cadence */
+    }
+    /* A software handoff must not allow reports to accumulate in HCI. */
+    test_controller_pending = 1;
+    for (int i = 0; i < 1000; i++) {
+        fake_now++; s_state.xbox_reports++;
+        assert(!send_input_report(true) && input_writes == 18);
+    }
+    test_controller_pending = 0;
+    memset(&s_pacer, 0, sizeof(s_pacer));
+    assert(send_input_report(true) && input_writes == 19);
     puts("HID recovery, Xbox idle, and PS3 setup regression tests: PASSED");
 }
 '''
@@ -355,6 +387,8 @@ actual += "\n" + function("static void handle_acl_setup_failure(",
 actual += "\n" + function("static void handle_ps3_setup_pause(",
     (Path(__file__).resolve().parents[1] / "main/xbox_bt.c").read_text())
 actual += "\n" + function("esp_err_t xbox_ble_request_interval(",
+    (Path(__file__).resolve().parents[1] / "main/xbox_ble.c").read_text())
+actual += "\n" + function("esp_err_t xbox_ble_request_fast_interval(",
     (Path(__file__).resolve().parents[1] / "main/xbox_ble.c").read_text())
 actual += "\n" + function("void bridge_note_ps3_forwarding(",
     (Path(__file__).resolve().parents[1] / "main/controller_state.c").read_text())

@@ -61,9 +61,8 @@ void app_main(void)
     if (err == ESP_OK) {
         err = nvs_config_load(&cfg, &has_xbox, xmac, &has_ps3, pmac);
         if (err == ESP_OK) {
-            ESP_LOGI(TAG, "Loaded config: deadzone=%u%% threshold=%u swap_sticks=%d swap_triggers=%d",
-                     cfg.deadzone_percent, cfg.trigger_threshold,
-                     cfg.swap_sticks, cfg.swap_triggers);
+            ESP_LOGI(TAG, "Loaded config: sticks=raw threshold=%u swap_triggers=%d",
+                     cfg.trigger_threshold, cfg.swap_triggers);
         } else {
             ESP_LOGW(TAG, "No saved config (%s), using defaults", esp_err_to_name(err));
         }

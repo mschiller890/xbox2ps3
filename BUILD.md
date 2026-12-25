@@ -34,7 +34,7 @@ The project is preconfigured for ESP32 via `sdkconfig.defaults`
 (`CONFIG_IDF_TARGET="esp32"`). From the project directory:
 
 ```sh
-cd /path/to/PS3-Dualsense-main/Xbox-PS3-ESP32
+cd /path/to/xbox2ps3
 idf.py build
 ```
 
@@ -101,7 +101,7 @@ fails.
 ### Standard command
 
 ```sh
-cd /path/to/PS3-Dualsense-main/Xbox-PS3-ESP32
+cd /path/to/xbox2ps3
 idf.py -p /dev/ttyUSB0 flash monitor
 ```
 
@@ -120,7 +120,7 @@ form was verified on the test machine:
 
 ```sh
 source ~/esp-idf/export.sh
-cd /path/to/PS3-Dualsense-main/Xbox-PS3-ESP32
+cd /path/to/xbox2ps3
 sudo env HOME="$HOME" PATH="$PATH" IDF_PATH="$IDF_PATH" \
   IDF_PYTHON_ENV_PATH="$IDF_PYTHON_ENV_PATH" \
   idf.py -p /dev/ttyUSB0 flash
@@ -197,7 +197,7 @@ The pure modules (`xbox_hid_parse.c`, `controller_mapping.c`,
 compiled with host `gcc`:
 
 ```sh
-cd /path/to/PS3-Dualsense-main/Xbox-PS3-ESP32
+cd /path/to/xbox2ps3
 ./tests/run_host_tests.sh
 ```
 
@@ -213,8 +213,8 @@ The tests cover:
 - Xbox report parsing: legacy 15-byte and newer 16-byte payload layouts,
   sticks, triggers, D-pad 8-way hat, face/shoulder/stick buttons, Guide report
   ID 2, battery report ID 4, short/bad payload errors.
-- Mapping: default deadzone 10%, monotonic axis conversion, trigger
-  10-bit→8-bit scaling, digital trigger threshold, stick/trigger swaps, Guide
+- Mapping: exhaustive raw 16-bit→8-bit axis conversion, trigger
+  10-bit→8-bit scaling, digital trigger threshold, trigger swaps, Guide
   propagation.
 - PS3 protocol: descriptor sanity (input/output/feature IDs), 49-byte input
   report bytes, neutral/all-pressed states, feature payloads
@@ -235,7 +235,6 @@ status
 ps3 info
 diag off
 config
-deadzone 15
 threshold 40
 save
 reset_config
@@ -251,7 +250,7 @@ Xbox: connected=no hid_open=no mac=-- connects=0 disconnects=0
 PS3:  local_mac=C0:CD:D6:8D:8F:4E connected=no enabled=no ps3_mac=--
       connects=0 disconnects=0 f4=0 sent=0 feature_get=0 feature_set=0 output=0
 BT:   errors=0 last_error=0 last_xbox_close=0 last_ps3_close=0 reconnects=0
-Config: deadzone=10% trigger_threshold=24 swap_sticks=off swap_triggers=off diag=on
+Config: sticks=raw (16-to-8-bit) trigger_threshold=24 swap_triggers=off diag=on
 Mapped: LX=128 LY=128 RX=128 RY=128 LT=0 RT=0 buttons=0x00000000
 =================================
 ```

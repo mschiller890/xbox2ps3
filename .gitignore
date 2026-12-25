@@ -5,3 +5,4 @@
 /dependencies.lock
 __pycache__/
 *.py[cod]
+/stick_laptop_run*

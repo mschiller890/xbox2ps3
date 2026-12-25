@@ -35,7 +35,7 @@ typedef enum {
 } controller_button_t;
 
 typedef struct {
-    uint16_t lx;              /* 0..65535, 0 = up/left, center ~32767 */
+    uint16_t lx;              /* 0..65535, 0 = up/left, center ~32768 */
     uint16_t ly;
     uint16_t rx;
     uint16_t ry;
@@ -46,17 +46,18 @@ typedef struct {
     bool     guide;
     bool     valid;           /* at least one input report parsed */
 
-    /* Battery / status information from report ID 4 (optional) */
+    /* Battery service percentage or coarse HID report 4 (optional). */
     bool     battery_valid;
-    uint8_t  battery_capacity; /* 0..4 (0 critical, 1 low, 2 medium, 3 full) */
+    uint8_t  battery_capacity; /* 0..3 (critical, low, medium, full) */
+    uint8_t  battery_percent;  /* 0..100; report 4 uses a coarse estimate */
+    bool     battery_percent_exact;
+    bool     battery_power_known;
     bool     battery_charging;
     bool     battery_online;
 } xbox_raw_state_t;
 
 typedef struct {
-    uint8_t deadzone_percent;  /* 0..40, default 10 */
     uint8_t trigger_threshold; /* 0..255, default 24 */
-    bool    swap_sticks;
     bool    swap_triggers;
 } controller_mapping_config_t;
 
@@ -69,6 +70,7 @@ typedef struct {
     uint8_t lt;
     uint8_t rt;
     uint32_t buttons;         /* CTRL_BTN_* bits */
+    uint8_t battery_status;   /* DS3: 0..5, 0xEE charging, 0xEF charged; 0 unknown */
 } controller_state_t;
 
 void controller_mapping_default_config(controller_mapping_config_t *cfg);

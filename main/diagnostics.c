@@ -15,6 +15,7 @@
 #include "latency.h"
 #include "nvs_config.h"
 #include "ps3_bt.h"
+#include "ps3_tx_gate.h"
 #include "xbox_bt.h"
 #include "xbox_ble.h"
 
@@ -83,7 +84,8 @@ static void print_latency(void)
 {
     static const char *names[LAT_METRICS] = {
         "Xbox interval", "RX-to-parsed", "parsed-to-state", "DS3 build",
-        "send API call", "RX-to-submit", "submit-to-L2CAP-handoff", "PS3 handoff interval", "PS3 submit interval", "RX-to-L2CAP-handoff"
+        "send API call", "RX-to-submit", "submit-to-L2CAP-handoff", "PS3 handoff interval", "PS3 submit interval", "RX-to-L2CAP-handoff",
+        "PS3 controller/queue busy"
     };
     latency_snapshot_t t;
     latency_get(&t);
@@ -102,6 +104,13 @@ static void print_latency(void)
     printf("  Last stages us: RX=%lld parsed=%lld state=%lld built=%lld submit=%lld handoff=%lld\n",
            (long long)t.last_rx_us, (long long)t.parsed_us, (long long)t.updated_us,
            (long long)t.built_us, (long long)t.submitted_us, (long long)t.handoff_us);
+    printf("  PS3 ACL backlog=%lu (controller + software queues)\n",
+           (unsigned long)ps3_tx_gate_pending());
+    ps3_qos_state_t qos;
+    ps3_bt_get_qos(&qos);
+    printf("  PS3 poll request=%lu slots api_error=%d complete=%s status=%d actual=%lu slots\n",
+           (unsigned long)qos.requested_slots, qos.request_error,
+           qos.complete ? "yes" : "no", qos.status, (unsigned long)qos.actual_slots);
     printf("  Handoff is stack dequeue, NOT radio ACK or PS3 acceptance.\n");
 }
 
@@ -117,8 +126,9 @@ void diag_print_status(void)
     bridge_bda_to_str(local_mac, local_str);
 
     printf("\n===== Xbox-PS3 Bridge status =====\n");
-    printf("Quiet=%s, app core=%d, TX priority=%d, changes-only=%s\n",
-           diag_is_quiet() ? "on" : "off", BRIDGE_APP_TASK_CORE, PS3_TX_TASK_PRIO,
+    printf("Quiet=%s, CPU=%d MHz, app core=%d, TX priority=%d, changes-only=%s\n",
+           diag_is_quiet() ? "on" : "off", CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+           BRIDGE_APP_TASK_CORE, PS3_TX_TASK_PRIO,
            ps3_bt_get_changes_only() ? "on" : "off");
     print_latency();
     printf("Xbox: connected=%s hid_open=%s mac=%s connects=%lu disconnects=%lu\n",
@@ -128,9 +138,15 @@ void diag_print_status(void)
            (unsigned long)s.xbox_reports, (unsigned long)s.xbox_reports_bad,
            (unsigned long)s.xbox_guide_reports, (unsigned long)s.xbox_battery_reports,
            s.last_report_id, s.last_report_len, (unsigned long)s.last_report_ms);
-    printf("      battery_valid=%s cap=%u charging=%s online=%s\n",
-           s.raw.battery_valid ? "yes" : "no", s.raw.battery_capacity,
-           s.raw.battery_charging ? "yes" : "no", s.raw.battery_online ? "yes" : "no");
+    if (s.raw.battery_valid) {
+        printf("      battery=%s%u%% source=%s charging=%s\n",
+               s.raw.battery_percent_exact ? "" : "~", s.raw.battery_percent,
+               s.raw.battery_percent_exact ? "BLE" : "HID-coarse",
+               !s.raw.battery_power_known ? "unknown" :
+               s.raw.battery_charging ? "yes/USB" : "no");
+    } else {
+        printf("      battery=unknown (controller has not reported it)\n");
+    }
     printf("PS3:  local_mac=%s connected=%s enabled=%s ps3_mac=%s\n",
            local_str, s.ps3_connected ? "yes" : "no",
            s.ps3_enabled ? "yes" : "no", s.ps3_mac);
@@ -153,10 +169,8 @@ void diag_print_status(void)
            (unsigned long)s.bt_errors, s.last_bt_error,
            s.last_xbox_close_status, s.last_ps3_close_status,
            (unsigned long)s.reconnect_events);
-    printf("Config: deadzone=%u%% trigger_threshold=%u swap_sticks=%s swap_triggers=%s diag=%s\n",
-           s.config.deadzone_percent, s.config.trigger_threshold,
-           s.config.swap_sticks ? "on" : "off",
-           s.config.swap_triggers ? "on" : "off",
+    printf("Config: sticks=raw (16-to-8-bit) trigger_threshold=%u swap_triggers=%s diag=%s\n",
+           s.config.trigger_threshold, s.config.swap_triggers ? "on" : "off",
            s.diag_verbose ? "on" : "off");
     printf("Mapped: LX=%u LY=%u RX=%u RY=%u LT=%u RT=%u buttons=0x%08lX\n",
            m.lx, m.ly, m.rx, m.ry, m.lt, m.rt, (unsigned long)m.buttons);
@@ -277,9 +291,7 @@ static void print_help(void)
            "  diag on|off                  Sample cached reports in console task\n"
            "  ps3 changes on|off           Suppress identical reports (100ms heartbeat)\n"
            "  config                       Show mapping configuration\n"
-           "  deadzone <0-40>              Stick deadzone percent\n"
            "  threshold <0-255>            Trigger digital button threshold (0-255)\n"
-           "  swap_sticks [on|off]         Swap left/right stick mapping\n"
            "  swap_triggers [on|off]       Swap LT/RT mapping\n"
            "  save                         Save mapping to NVS\n"
            "  reset_config                 Restore default mapping and save\n"
@@ -304,10 +316,8 @@ static void print_config(void)
 {
     controller_mapping_config_t c;
     bridge_get_config(&c);
-    printf("deadzone=%u%% threshold=%u swap_sticks=%s swap_triggers=%s\n",
-           c.deadzone_percent, c.trigger_threshold,
-           c.swap_sticks ? "on" : "off",
-           c.swap_triggers ? "on" : "off");
+    printf("sticks=raw (16-to-8-bit) threshold=%u swap_triggers=%s\n",
+           c.trigger_threshold, c.swap_triggers ? "on" : "off");
     fflush(stdout);
 }
 
@@ -348,17 +358,10 @@ static void handle_command(char *line)
         fflush(stdout);
     } else if (strcmp(cmd, "config") == 0) {
         print_config();
-    } else if (strcmp(cmd, "deadzone") == 0) {
-        char *arg = strtok_r(NULL, " \t\r\n", &saveptr);
-        if (!arg) { printf("usage: deadzone <0-40>\n"); return; }
-        int v = atoi(arg);
-        if (v < 0 || v > 40) { printf("deadzone must be 0..40\n"); return; }
-        controller_mapping_config_t c;
-        bridge_get_config(&c);
-        c.deadzone_percent = (uint8_t)v;
-        bridge_set_config(&c);
-        print_config();
-        printf("(use 'save' to persist)\n");
+    } else if (strcmp(cmd, "deadzone") == 0 || strcmp(cmd, "stick_digital") == 0 ||
+               strcmp(cmd, "stick_curve") == 0 || strcmp(cmd, "saturation") == 0 ||
+               strcmp(cmd, "swap_sticks") == 0) {
+        printf("Stick adjustments removed: axes pass through raw (16-to-8-bit).\n");
     } else if (strcmp(cmd, "threshold") == 0) {
         char *arg = strtok_r(NULL, " \t\r\n", &saveptr);
         if (!arg) { printf("usage: threshold <0-255>\n"); return; }
@@ -370,12 +373,11 @@ static void handle_command(char *line)
         bridge_set_config(&c);
         print_config();
         printf("(use 'save' to persist)\n");
-    } else if (strcmp(cmd, "swap_sticks") == 0 || strcmp(cmd, "swap_triggers") == 0) {
-        bool is_sticks = (cmd[5] == 's');
+    } else if (strcmp(cmd, "swap_triggers") == 0) {
         char *arg = strtok_r(NULL, " \t\r\n", &saveptr);
         controller_mapping_config_t c;
         bridge_get_config(&c);
-        bool *flag = is_sticks ? &c.swap_sticks : &c.swap_triggers;
+        bool *flag = &c.swap_triggers;
         if (!arg) {
             *flag = !*flag;
         } else if (strcmp(arg, "on") == 0 || strcmp(arg, "1") == 0) {
@@ -461,12 +463,11 @@ static void handle_command(char *line)
             uint32_t slots = arg && strcmp(arg, "8") == 0 ? 8 :
                              arg && strcmp(arg, "16") == 0 ? 16 :
                              arg && strcmp(arg, "64") == 0 ? 64 : 0;
-            uint8_t target[6];
             if (!slots) printf("usage: ps3 qos 8|16|64 (5|10|40 ms)\n");
-            else if (!ps3_bt_is_connected() || !ps3_bt_has_target(target))
+            else if (!ps3_bt_is_connected())
                 printf("PS3 HID is not connected\n");
             else printf("PS3 QoS request: %s (watch asynchronous completion)\n",
-                        esp_err_to_name(esp_bt_gap_set_qos(target, slots)));
+                        esp_err_to_name(ps3_bt_request_qos(slots)));
         } else if (strcmp(sub, "flow") == 0) {
             char *arg = strtok_r(NULL, " \t\r\n", &saveptr);
             if (arg && (strcmp(arg, "on") == 0 || strcmp(arg, "off") == 0))

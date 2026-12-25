@@ -4,6 +4,16 @@
 #include <string.h>
 
 #define REPORT_PACER_BYTES 49
+/* Fresh input can use the free TX slot immediately. Fixed-rate experiments
+ * and unbounded mode retain their interval so they cannot flood Bluedroid. */
+static inline bool report_schedule_due(int64_t now, int64_t last_submit,
+                                       uint32_t period_ms, bool fresh,
+                                       bool bounded, bool changes_only)
+{
+    return (fresh && bounded && changes_only) ||
+           now - last_submit >= (int64_t)period_ms * 1000;
+}
+
 typedef struct {
     uint8_t last[REPORT_PACER_BYTES];
     int64_t accepted_us;

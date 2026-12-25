@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "adapter_status.h"
+#include "bt_glue.h"
 #include "bt_state_machine.h"
 #include "config.h"
 #include "controller_state.h"
@@ -11,6 +12,7 @@
 #include "latency.h"
 #include "latency_trace.h"
 #include "report_pacing.h"
+#include "ps3_tx_gate.h"
 #include "nvs_config.h"
 #include "ps3_protocol.h"
 #include "ps3_setup_policy.h"
@@ -55,6 +57,8 @@ typedef struct {
     bool f4_timeout_fired;
     bool registered;
     bool want_connect;
+    bool incoming_acl;
+    bool manual_connect;
     esp_hidd_dev_t *dev;
     ps3_protocol_ctx_t proto;
     uint8_t target[6];
@@ -83,6 +87,7 @@ static bool s_bounded = true;
 #endif
 static int64_t s_last_submit_us;
 static uint32_t s_last_input_sequence;
+static uint32_t s_last_submitted_sequence;
 static bool s_tx_stalled;
 static uint32_t s_pending_sequence;
 static portMUX_TYPE s_input_meta_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -149,6 +154,56 @@ uint32_t ps3_bt_get_period(void) { return __atomic_load_n(&s_period_ms, __ATOMIC
 void ps3_bt_set_bounded(bool on) { __atomic_store_n(&s_bounded, on, __ATOMIC_RELAXED); }
 bool ps3_bt_get_bounded(void) { return __atomic_load_n(&s_bounded, __ATOMIC_RELAXED); }
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static ps3_qos_state_t s_qos;
+
+void ps3_bt_get_qos(ps3_qos_state_t *out)
+{
+    portENTER_CRITICAL(&s_mux);
+    *out = s_qos;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+esp_err_t ps3_bt_request_qos(uint32_t slots)
+{
+    if (slots != 8 && slots != 16 && slots != 64) return ESP_ERR_INVALID_ARG;
+    uint8_t target[6];
+    portENTER_CRITICAL(&s_mux);
+    if (!s_ctx.connected || !s_ctx.has_target) {
+        portEXIT_CRITICAL(&s_mux);
+        return ESP_ERR_INVALID_STATE;
+    }
+    memcpy(target, s_ctx.target, sizeof(target));
+    s_qos = (ps3_qos_state_t){ .requested = true, .requested_slots = slots };
+    portEXIT_CRITICAL(&s_mux);
+    esp_err_t err = esp_bt_gap_set_qos(target, slots);
+    portENTER_CRITICAL(&s_mux);
+    s_qos.request_error = err;
+    portEXIT_CRITICAL(&s_mux);
+    return err;
+}
+
+static void record_qos_result(const uint8_t bda[6], int status, uint32_t slots)
+{
+    portENTER_CRITICAL(&s_mux);
+    if (s_ctx.connected && s_ctx.has_target && s_qos.requested &&
+        memcmp(s_ctx.target, bda, 6) == 0) {
+        s_qos.complete = true;
+        s_qos.status = status;
+        s_qos.actual_slots = slots;
+    }
+    portEXIT_CRITICAL(&s_mux);
+}
+
+static void request_link_qos_if_due(uint32_t now)
+{
+    ps3_qos_state_t qos;
+    ps3_bt_get_qos(&qos);
+    if (s_ctx.connected && !qos.requested &&
+        now - s_ctx.connected_ms >= PS3_QOS_SETTLE_MS) {
+        /* Request once; rejection never drops the link or starts a retry loop. */
+        (void)ps3_bt_request_qos(PS3_POLL_INTERVAL_SLOTS);
+    }
+}
 
 static volatile bool s_req_connect;
 static uint8_t s_req_bda[6];
@@ -180,6 +235,25 @@ static void copy_local_mac(uint8_t out[6])
 void ps3_bt_get_local_mac(uint8_t out_bda[6])
 {
     if (out_bda) copy_local_mac(out_bda);
+}
+
+/* A forced 7.5 ms BLE interval starves Classic LMP page/feature exchange on the
+ * shared radio: PS3 ACL setup can stall until the supervision timeout. Keep
+ * the Xbox link at an ordinary interval while a PS3 ACL/HID setup is active,
+ * then restore the forced 7.5 ms interval once the HID link is established. */
+static void relax_xbox_ble_for_ps3_setup(void)
+{
+    if (xbox_bt_is_connected()) {
+        (void)xbox_ble_request_interval(BRIDGE_BLE_INTERVAL_UNITS);
+    }
+}
+
+static void restore_xbox_ble_fast_interval(void)
+{
+    uint8_t xbox_bda[6];
+    if (xbox_bt_is_connected() && xbox_bt_has_target(xbox_bda)) {
+        (void)xbox_ble_request_fast_interval(xbox_bda);
+    }
 }
 
 static void ps3_hidd_event(void *handler_args, esp_event_base_t base, int32_t id, void *event_data)
@@ -313,6 +387,11 @@ void ps3_bt_on_gap_event(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *par
     if (!s_ctx.running) {
         return;
     }
+    if (event == ESP_BT_GAP_QOS_CMPL_EVT) {
+        record_qos_result(param->qos_cmpl.bda, param->qos_cmpl.stat,
+                          param->qos_cmpl.t_poll);
+        return;
+    }
     if (event == ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT &&
         param->acl_conn_cmpl_stat.stat == ESP_BT_STATUS_SUCCESS) {
         const uint8_t *bda = param->acl_conn_cmpl_stat.bda;
@@ -338,8 +417,16 @@ void ps3_bt_on_gap_event(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *par
                 s_ctx.want_connect = true;
                 s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
             }
+            /* The PS3 opened this ACL. Do not start our own outbound HID
+             * connection while the PS3 owns the link: it may take tens of
+             * seconds to finish authentication, SDP and its incoming HID
+             * channel setup, and a simultaneous connect is rejected. */
+            s_ctx.incoming_acl = true;
+            s_ctx.last_attempt_ms = now_ms();
+            s_ctx.manual_connect = false;
             bool known_registered = s_ctx.registered;
             portEXIT_CRITICAL(&s_mux);
+            relax_xbox_ble_for_ps3_setup();
 #if CONFIG_BRIDGE_PS3_QUIESCE_XBOX_BLE
             if (!known_registered) xbox_bt_prepare_ps3_registration();
 #endif
@@ -360,6 +447,16 @@ void ps3_bt_on_gap_event(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *par
         }
     } else if (event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
         if (!xbox_bt_bda_is_target(param->acl_disconn_cmpl_stat.bda)) {
+            portENTER_CRITICAL(&s_mux);
+            if (s_ctx.incoming_acl &&
+                memcmp(s_ctx.target, param->acl_disconn_cmpl_stat.bda, 6) == 0) {
+                s_ctx.incoming_acl = false;
+                s_ctx.last_attempt_ms = now_ms();
+            }
+            portEXIT_CRITICAL(&s_mux);
+            if (!s_ctx.connected) {
+                restore_xbox_ble_fast_interval();
+            }
             xbox_bt_set_inquiry_paused(false);
             /* An ACL can fail before HIDD ever opens. In that case there
              * is no HIDD_DISCONNECT event to clear the PAIRING display. */
@@ -377,6 +474,7 @@ static bool s_congested;
 void ps3_bt_on_congestion(bool congested)
 {
     __atomic_store_n(&s_congested, congested, __ATOMIC_RELAXED);
+    if (!congested) ps3_bt_notify_input();
 }
 static bool send_input_report(bool pre_enable)
 {
@@ -387,11 +485,18 @@ static bool send_input_report(bool pre_enable)
     if (!pre_enable && !s_ctx.enabled) {
         return false;
     }
+    if (ps3_bt_get_bounded() && ps3_tx_gate_pending()) return false;
     latency_tx_state_t timing;
     latency_get_tx_state(&timing);
     if (ps3_bt_get_bounded() && timing.pending) return false;
     input_sample_t input;
     bool edge = bridge_peek_input(&input);
+    if (!report_schedule_due(esp_timer_get_time(), s_last_submit_us,
+                             ps3_bt_get_period(),
+                             input.sequence != s_last_submitted_sequence,
+                             ps3_bt_get_bounded(), ps3_bt_get_changes_only())) {
+        return false;
+    }
     controller_state_t state = input.state;
     int64_t build_started_us = esp_timer_get_time();
     uint8_t report[PS3_INPUT_REPORT_LEN];
@@ -403,6 +508,11 @@ static bool send_input_report(bool pre_enable)
     latency_sample(LAT_BUILD, built_us - build_started_us);
     int64_t submitted_us = esp_timer_get_time();
     bool retry = __atomic_exchange_n(&s_retry_input, false, __ATOMIC_RELAXED);
+#if CONFIG_BRIDGE_LATENCY_TRACE && CONFIG_BRIDGE_LATENCY_STICK_LOG
+    int64_t stick_at = esp_timer_get_time();
+    trace_stick_sample(stick_at, input.received_us,
+                       input.state.lx, input.state.ly, input.state.rx, input.state.ry, 0);
+#endif
     if (!report_pacer_due(&s_pacer, report, submitted_us, edge,
                           ps3_bt_get_changes_only(), retry, PS3_IDLE_HEARTBEAT_MS)) {
         latency_suppressed();
@@ -410,6 +520,9 @@ static bool send_input_report(bool pre_enable)
         s_next_tx_check_us = s_pacer.accepted_us + (int64_t)PS3_IDLE_HEARTBEAT_MS * 1000;
         return false;
     }
+#if CONFIG_BRIDGE_LATENCY_TRACE && CONFIG_BRIDGE_LATENCY_STICK_LOG
+    trace_stick_mark_sent(stick_at);
+#endif
     uint32_t submitted_ms = submitted_us / 1000;
     portENTER_CRITICAL(&s_input_meta_mux);
     s_pending_sequence = input.sequence;
@@ -432,6 +545,7 @@ static bool send_input_report(bool pre_enable)
         return false;
     }
     report_pacer_accepted(&s_pacer, report, submitted_us);
+    s_last_submitted_sequence = input.sequence;
     bridge_note_ps3_report_sent();
     if (!ps3_bt_get_bounded()) bridge_ack_input(input.sequence);
     if (input.sequence && input.sequence != s_last_input_sequence &&
@@ -474,11 +588,13 @@ static void start_outbound_connect(void)
     portEXIT_CRITICAL(&s_mux);
 
     s_ctx.connecting = true;
+    s_ctx.manual_connect = false;
     s_ctx.last_attempt_ms = now_ms();
     s_ctx.reconnect_count++;
     adapter_status_on_ps3_connecting();
     ESP_LOGI(TAG, "Connecting to PS3 " ESP_BD_ADDR_STR " (attempt %u)",
              ESP_BD_ADDR_HEX(target), s_ctx.reconnect_count);
+    relax_xbox_ble_for_ps3_setup();
     esp_err_t err = esp_bt_hid_device_connect(target);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "esp_bt_hid_device_connect failed: %s", esp_err_to_name(err));
@@ -487,6 +603,7 @@ static void start_outbound_connect(void)
         bridge_note_bt_error((int)err);
         adapter_status_note_error(ADAPTER_SOURCE_PS3, (int)err, false);
         adapter_status_on_ps3_waiting();
+        restore_xbox_ble_fast_interval();
     }
 }
 
@@ -522,10 +639,14 @@ static void ps3_task(void *arg)
         if (s_hidd_connected) {
             s_hidd_connected = false;
             s_ctx.connected = true;
+            portENTER_CRITICAL(&s_mux);
+            memset(&s_qos, 0, sizeof(s_qos));
+            portEXIT_CRITICAL(&s_mux);
             latency_link_reset();
             ps3_bt_on_congestion(false);
             bridge_reset_input_mailbox();
             s_last_input_sequence = 0;
+            s_last_submitted_sequence = 0;
             s_last_handoff_sequence = 0;
             s_tx_stalled = false;
             memset(&s_pacer, 0, sizeof(s_pacer));
@@ -535,6 +656,8 @@ static void ps3_task(void *arg)
             s_ctx.f4_timeout_fired = false;
             s_ctx.connected_ms = t;
             s_ctx.last_attempt_ms = t;
+            s_ctx.incoming_acl = false;
+            s_ctx.manual_connect = false;
             s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
             s_ctx.connect_count++;
             burst_started = false;
@@ -544,6 +667,9 @@ static void ps3_task(void *arg)
             s_ctx.p2_signaled = false;
             bridge_set_ps3_connected(true, false);
             adapter_status_on_ps3_link_connected();
+            bt_glue_update_radio_scan();
+            /* Keep the ordinary BLE interval while the PS3 HID link is up.
+             * A forced 7.5 ms interval stalls Classic L2CAP TX handoff. */
             link_sm_handle(&s_sm, LINK_EV_CONNECT_OK);
             ESP_LOGI(TAG, "PS3 HID connected; sending initial input, waiting for F4 (timeout %d ms)",
                      PS3_F4_TIMEOUT_MS);
@@ -560,6 +686,7 @@ static void ps3_task(void *arg)
             s_registered_pending = false;
             s_ctx.enabled = false;
             s_ctx.connecting = false;
+            s_ctx.manual_connect = false;
             s_ctx.dev = NULL;
             s_ctx.disconnect_count++;
             s_ctx.last_attempt_ms = t;
@@ -573,6 +700,7 @@ static void ps3_task(void *arg)
             bridge_note_ps3_close_status(s_disconnect_status);
             bridge_set_ps3_connected(false, false);
             xbox_bt_set_inquiry_paused(false);
+            bt_glue_update_radio_scan();
             adapter_status_on_ps3_disconnected(s_disconnect_status);
             if (was_connected) {
                 s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
@@ -619,6 +747,8 @@ static void ps3_task(void *arg)
             s_ctx.has_target = false;
             s_ctx.registered = false;
             s_ctx.want_connect = false;
+            s_ctx.incoming_acl = false;
+            s_ctx.manual_connect = false;
             s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
             portEXIT_CRITICAL(&s_mux);
             s_ctx.connecting = false;
@@ -647,6 +777,7 @@ static void ps3_task(void *arg)
                 s_ctx.registered = false;
             }
             s_ctx.want_connect = true;
+            s_ctx.manual_connect = true;
             s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
             portEXIT_CRITICAL(&s_mux);
             if (changed) {
@@ -667,6 +798,7 @@ static void ps3_task(void *arg)
             s_req_disconnect = false;
             s_ctx.want_connect = false;
             s_ctx.connecting = false;
+            s_ctx.manual_connect = false;
             s_ctx.last_attempt_ms = t;
             xbox_bt_set_inquiry_paused(false);
             if (s_ctx.connected) {
@@ -675,6 +807,8 @@ static void ps3_task(void *arg)
         }
 
         if (s_ctx.connected) {
+            /* Application wakeups cannot change the PS3 master's polling. */
+            request_link_qos_if_due(t);
             portENTER_CRITICAL(&s_mux);
             bool enabled = s_ctx.enabled;
             portEXIT_CRITICAL(&s_mux);
@@ -695,13 +829,7 @@ static void ps3_task(void *arg)
             }
 
             if (enabled) {
-                if (initial_burst > 0) {
-                    if (esp_timer_get_time() - s_last_submit_us >=
-                        (int64_t)ps3_bt_get_period() * 1000 && send_input_report(false)) initial_burst--;
-                } else if (esp_timer_get_time() - s_last_submit_us >=
-                           (int64_t)ps3_bt_get_period() * 1000) {
-                    send_input_report(false);
-                }
+                if (send_input_report(false) && initial_burst > 0) initial_burst--;
             } else {
                 /* Generic HID hosts need not send Sony's vendor-specific
                  * F4. Keep standard HID reports flowing for that case, while
@@ -711,7 +839,7 @@ static void ps3_task(void *arg)
                  * reconnecting before streaming idle frames continuously.
                  * No mapped input is available while Xbox is disconnected. */
                 if (ps3_setup_input_due(xbox_bt_is_connected(), pre_f4_burst,
-                    t - s_ctx.last_send_ms, ps3_bt_get_period())) {
+                    t - s_ctx.last_send_ms, 0)) {
                     if (send_input_report(true) && pre_f4_burst > 0) pre_f4_burst--;
                 }
 #else
@@ -744,16 +872,23 @@ static void ps3_task(void *arg)
         } else if (!s_ctx.connecting) {
             bool has_target;
             bool want_connect;
+            bool incoming_acl;
+            bool manual_connect;
+            uint32_t last_attempt_ms;
             portENTER_CRITICAL(&s_mux);
             has_target = s_ctx.has_target;
             want_connect = s_ctx.want_connect;
+            incoming_acl = s_ctx.incoming_acl;
+            manual_connect = s_ctx.manual_connect;
+            last_attempt_ms = s_ctx.last_attempt_ms;
             portEXIT_CRITICAL(&s_mux);
             uint32_t delay = s_ctx.retry_delay_ms;
             if (delay < PS3_RECONNECT_DELAY_MS) {
                 delay = PS3_RECONNECT_DELAY_MS;
             }
             if (want_connect && has_target && s_started &&
-                (t - s_ctx.last_attempt_ms) >= delay) {
+                (manual_connect || !incoming_acl) &&
+                (manual_connect || (t - last_attempt_ms) >= delay)) {
                 start_outbound_connect();
             }
         } else if (s_ctx.connecting && (t - s_ctx.last_attempt_ms) > 12000) {
@@ -761,6 +896,7 @@ static void ps3_task(void *arg)
             s_ctx.connecting = false;
             s_ctx.last_attempt_ms = t;
             bump_retry_backoff();
+            relax_xbox_ble_for_ps3_setup();
             /* Best-effort cancellation; Bluedroid may still be finishing the
              * pending L2CAP channel and reject this as busy. */
             esp_bt_hid_device_disconnect();
@@ -788,7 +924,7 @@ static void ps3_task(void *arg)
             int64_t due = s_last_submit_us + (int64_t)ps3_bt_get_period() * 1000;
             if (s_next_tx_check_us > due) due = s_next_tx_check_us;
             int64_t wait_us = due - esp_timer_get_time();
-            if (ps3_bt_get_bounded() && tx.pending) wait_us = 8000;
+            if (ps3_bt_get_bounded() && (tx.pending || ps3_tx_gate_pending())) wait_us = 8000;
             if (s_tx_stalled || (!s_ctx.enabled && pre_f4_burst == 0 &&
                                  !xbox_bt_is_connected())) wait_us = 40000;
             if (wait_us < 1000) wait_us = 1000;
@@ -901,6 +1037,15 @@ bool ps3_bt_is_connected(void)
     v = s_ctx.connected;
     portEXIT_CRITICAL(&s_mux);
     return v;
+}
+
+bool ps3_bt_link_active(void)
+{
+    bool v;
+    portENTER_CRITICAL(&s_mux);
+    v = s_ctx.connected || s_ctx.connecting || s_ctx.incoming_acl;
+    portEXIT_CRITICAL(&s_mux);
+    return v || s_hidd_connected;
 }
 
 bool ps3_bt_is_enabled(void)

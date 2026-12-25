@@ -46,10 +46,10 @@ static void test_xbox_parse(void)
 {
     xbox_raw_state_t s;
     xbox_raw_state_reset(&s);
-    CHECK_EQ(s.lx, 32767);
-    CHECK_EQ(s.ly, 32767);
-    CHECK_EQ(s.rx, 32767);
-    CHECK_EQ(s.ry, 32767);
+    CHECK_EQ(s.lx, 32768);
+    CHECK_EQ(s.ly, 32768);
+    CHECK_EQ(s.rx, 32768);
+    CHECK_EQ(s.ry, 32768);
     CHECK(!s.valid);
 
     /* Legacy 15-byte payload (report ID 1 + 15 bytes, firmware 3.1.1221):
@@ -57,7 +57,7 @@ static void test_xbox_parse(void)
     uint8_t rep[15] = {0};
     put_u16(&rep[0], 0);       /* LX up/left */
     put_u16(&rep[2], 65535);   /* LY down */
-    put_u16(&rep[4], 32767);   /* RX center */
+    put_u16(&rep[4], 32768);   /* RX center */
     put_u16(&rep[6], 40000);
     put_u16(&rep[8], 1023);    /* LT max */
     put_u16(&rep[10], 512);    /* RT mid */
@@ -69,7 +69,7 @@ static void test_xbox_parse(void)
     CHECK(s.valid);
     CHECK_EQ(s.lx, 0);
     CHECK_EQ(s.ly, 65535);
-    CHECK_EQ(s.rx, 32767);
+    CHECK_EQ(s.rx, 32768);
     CHECK_EQ(s.ry, 40000);
     CHECK_EQ(s.lt_raw, 1023);
     CHECK_EQ(s.rt_raw, 512);
@@ -191,37 +191,91 @@ static void test_xbox_parse(void)
     CHECK_EQ(xbox_hid_parse_report(9, rep, sizeof(rep), &s), XBOX_PARSE_IGNORED);
 }
 
+static void test_battery_reporting(void)
+{
+    xbox_raw_state_t raw;
+    xbox_raw_state_reset(&raw);
+    controller_mapping_config_t cfg;
+    controller_mapping_default_config(&cfg);
+    controller_state_t mapped;
+    uint8_t report[PS3_INPUT_REPORT_LEN];
+    controller_map_state(&raw, &cfg, &mapped);
+    ps3_protocol_build_input_report(&mapped, report);
+    CHECK_EQ(report[30], 0);
+    CHECK(!raw.battery_valid);
+
+    /* BAS provides 0..100%, without identifying charging or power source. */
+    for (unsigned percent = 0; percent <= 100; percent++) {
+        raw.lx = 0x1234; raw.ly = 0x4567; raw.rx = 0x89AB; raw.ry = 0xCDEF;
+        raw.buttons = CTRL_BTN_A | CTRL_BTN_L3;
+        CHECK(xbox_apply_battery_percent(&raw, percent));
+        CHECK(raw.battery_valid && raw.battery_percent_exact && raw.battery_online);
+        CHECK(!raw.battery_power_known);
+        CHECK_EQ(raw.battery_percent, percent);
+        controller_map_state(&raw, &cfg, &mapped);
+        uint8_t expected = percent == 0 ? 0 : percent <= 10 ? 1 :
+                           percent <= 25 ? 2 : percent <= 50 ? 3 : percent <= 75 ? 4 : 5;
+        ps3_protocol_build_input_report(&mapped, report);
+        CHECK_EQ(report[30], expected);
+        ps3_protocol_build_generic_input_report(&mapped, report);
+        CHECK_EQ(report[30], expected);
+        CHECK_EQ(report[6], 0x12); CHECK_EQ(report[7], 0x45);
+        CHECK_EQ(report[8], 0x89); CHECK_EQ(report[9], 0xCD);
+        CHECK(mapped.buttons & CTRL_BTN_A); CHECK(mapped.buttons & CTRL_BTN_L3);
+    }
+    xbox_raw_state_t before = raw;
+    CHECK(!xbox_apply_battery_percent(&raw, 101));
+    CHECK(!xbox_apply_battery_percent(&raw, 255));
+    CHECK(!xbox_apply_battery_percent(NULL, 50));
+    CHECK(memcmp(&raw, &before, sizeof(raw)) == 0);
+
+    /* Xbox report 4 stays visibly coarse and also carries the USB flag. */
+    static const uint8_t estimate[] = {10, 40, 70, 100};
+    static const uint8_t sony[] = {1, 3, 4, 5};
+    for (unsigned level = 0; level < 4; level++) {
+        uint8_t flags = 0x0C | level;
+        CHECK_EQ(xbox_hid_parse_report(4, &flags, 1, &raw), XBOX_PARSE_IGNORED);
+        CHECK_EQ(raw.battery_percent, estimate[level]);
+        CHECK(!raw.battery_percent_exact && raw.battery_power_known && !raw.battery_charging);
+        controller_map_state(&raw, &cfg, &mapped);
+        CHECK_EQ(mapped.battery_status, sony[level]);
+        flags = level;
+        CHECK_EQ(xbox_hid_parse_report(4, &flags, 1, &raw), XBOX_PARSE_IGNORED);
+        controller_map_state(&raw, &cfg, &mapped);
+        CHECK_EQ(mapped.battery_status, level == 3 ? 0xEF : 0xEE);
+    }
+    xbox_raw_state_reset(&raw);
+    CHECK(!raw.battery_valid && !raw.battery_power_known);
+    controller_map_state(&raw, &cfg, &mapped);
+    CHECK_EQ(mapped.battery_status, 0);
+}
+
 static void test_mapping(void)
 {
     controller_mapping_config_t cfg;
     controller_mapping_default_config(&cfg);
-    CHECK_EQ(cfg.deadzone_percent, 10);
     CHECK_EQ(cfg.trigger_threshold, 24);
-    CHECK(!cfg.swap_sticks);
     CHECK(!cfg.swap_triggers);
 
-    /* Deadzone default 10%: center and small offsets -> 128 */
-    CHECK_EQ(controller_map_axis(32767, 10), 128);
-    CHECK_EQ(controller_map_axis(33000, 10), 128);
-    CHECK_EQ(controller_map_axis(32000, 10), 128);
-    /* Full deflection */
-    CHECK_EQ(controller_map_axis(0, 10), 0);
-    CHECK_EQ(controller_map_axis(65535, 10), 255);
-    CHECK_EQ(controller_map_axis(65534, 10), 255);
-    /* Zero deadzone: true endpoints and center */
-    CHECK_EQ(controller_map_axis(0, 0), 0);
-    CHECK_EQ(controller_map_axis(32767, 0), 128);
-    CHECK_EQ(controller_map_axis(65535, 0), 255);
-    CHECK_EQ(controller_map_axis(32767 + 16384, 0), 192);
-    CHECK_EQ(controller_map_axis(32767 - 16384, 0), 64);
-    /* Monotonic and clamped */
-    uint8_t prev = 0;
-    for (uint32_t r = 0; r <= 65535; r += 1023) {
-        uint8_t v = controller_map_axis((uint16_t)r, 10);
-        CHECK(v >= prev);
-        prev = v;
+    /* Exhaustive wire conversion: no software deadzone or response shaping. */
+    xbox_raw_state_t axis_raw;
+    xbox_raw_state_reset(&axis_raw);
+    controller_state_t axis_out;
+    for (uint32_t r = 0; r <= 65535; r++) {
+        CHECK_EQ(controller_map_axis((uint16_t)r), r / 256);
+        axis_raw.lx = r;
+        axis_raw.ly = 65535 - r;
+        axis_raw.rx = (r + 32768) & 65535;
+        axis_raw.ry = r ^ 0x5555;
+        controller_map_state(&axis_raw, &cfg, &axis_out);
+        CHECK_EQ(axis_out.lx, axis_raw.lx >> 8);
+        CHECK_EQ(axis_out.ly, axis_raw.ly >> 8);
+        CHECK_EQ(axis_out.rx, axis_raw.rx >> 8);
+        CHECK_EQ(axis_out.ry, axis_raw.ry >> 8);
     }
-    CHECK_EQ(controller_map_axis(0, 99), controller_map_axis(0, 40));
+    CHECK_EQ(controller_map_axis(32768), 128);
+    CHECK_EQ(controller_map_axis(33024), 129); /* <1% motion survives */
+    CHECK_EQ(controller_map_axis(32512), 127);
 
     /* Trigger conversion 10-bit -> 8-bit */
     CHECK_EQ(controller_map_trigger(0), 0);
@@ -233,7 +287,7 @@ static void test_mapping(void)
     /* Full mapping with swap options */
     xbox_raw_state_t raw;
     xbox_raw_state_reset(&raw);
-    raw.lx = 0; raw.ly = 32767; raw.rx = 65535; raw.ry = 32767;
+    raw.lx = 0; raw.ly = 32768; raw.rx = 65535; raw.ry = 32768;
     raw.lt_raw = 1023; raw.rt_raw = 0;
     raw.buttons = CTRL_BTN_A | CTRL_BTN_B;
 
@@ -261,13 +315,12 @@ static void test_mapping(void)
 
     /* Swaps */
     controller_mapping_default_config(&cfg);
-    cfg.swap_sticks = true;
     cfg.swap_triggers = true;
     raw.lt_raw = 1023;
     raw.rt_raw = 0;
     controller_map_state(&raw, &cfg, &out);
-    CHECK_EQ(out.lx, 255);
-    CHECK_EQ(out.rx, 0);
+    CHECK_EQ(out.lx, 0);
+    CHECK_EQ(out.rx, 255);
     CHECK_EQ(out.lt, 0);
     CHECK_EQ(out.rt, 255);
     CHECK(!(out.buttons & CTRL_BTN_LT));
@@ -335,7 +388,7 @@ static void test_generic_button_mapping(void)
     controller_mapping_default_config(&cfg);
     for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
         uint8_t payload[16] = {0}, report[PS3_INPUT_REPORT_LEN];
-        for (size_t j = 0; j < 8; j += 2) put_u16(payload + j, 32767);
+        for (size_t j = 0; j < 8; j += 2) put_u16(payload + j, 32768);
         payload[cases[i].byte] = cases[i].mask;
         xbox_raw_state_t raw;
         xbox_raw_state_reset(&raw);
@@ -416,7 +469,7 @@ static void test_ps3_protocol(void)
     for (int i = 10; i <= 13; i++) CHECK_EQ(rep[i], 0x00);
     for (int i = 14; i <= 28; i++) CHECK_EQ(rep[i], 0x00);
     CHECK_EQ(rep[29], 0x03);
-    CHECK_EQ(rep[30], 0xEF);
+    CHECK_EQ(rep[30], 0); /* unknown until Xbox battery data arrives */
     CHECK_EQ(rep[31], 0x16);
     CHECK_EQ(rep[36], 0x33);
     CHECK_EQ(rep[37], 0x04);
@@ -664,11 +717,11 @@ static void test_input_mailbox(void)
 {
     input_mailbox_t m = {0};
     controller_state_t state = {.lx = 128, .ly = 128, .rx = 128, .ry = 128};
-    input_mailbox_put(&m, state, 100);
+    CHECK_EQ(input_mailbox_put(&m, state, 100), 0);
     state.lx = 220;
     CHECK_EQ(input_mailbox_put(&m, state, 200), 1);
-    CHECK_EQ(m.count, 0);
     CHECK_EQ(input_mailbox_peek(&m).state.lx, 220);
+    /* Latest-state only: rapid press/release keeps only the freshest sample. */
     state.buttons = CTRL_BTN_A;
     input_mailbox_put(&m, state, 300);
     state.buttons = 0;
@@ -676,30 +729,18 @@ static void test_input_mailbox(void)
     state.lx = 20;
     input_mailbox_put(&m, state, 500);
     input_sample_t sample = input_mailbox_peek(&m);
-    CHECK_EQ(sample.state.buttons, CTRL_BTN_A);
+    CHECK_EQ(sample.state.buttons, 0);
     CHECK_EQ(sample.state.lx, 20);
-    CHECK_EQ(sample.received_us, 300);
-    /* A failed submission does not consume an edge. */
+    CHECK_EQ(sample.received_us, 500);
+    CHECK_EQ(sample.sequence, 5);
+    /* A failed submission does not consume the sample. */
     CHECK_EQ(input_mailbox_peek(&m).sequence, sample.sequence);
     input_mailbox_ack(&m, sample.sequence);
-    sample = input_mailbox_peek(&m);
-    CHECK_EQ(sample.state.buttons, 0);
-    input_mailbox_ack(&m, sample.sequence);
-    CHECK_EQ(m.count, 0);
-    CHECK_EQ(input_mailbox_peek(&m).received_us, 500);
-    for (unsigned i = 0; i < INPUT_EDGE_CAPACITY + 1; i++) {
-        state.buttons = (i % 2) ? 0 : CTRL_BTN_GUIDE | CTRL_BTN_DPAD_UP | CTRL_BTN_LT;
-        state.lt = (i % 2) ? 0 : 255;
-        unsigned result = input_mailbox_put(&m, state, 1000 + i);
-        if (i == INPUT_EDGE_CAPACITY) CHECK_EQ(result, 2);
-    }
-    CHECK_EQ(m.count, INPUT_EDGE_CAPACITY);
-    while (m.count) {
-        sample = input_mailbox_peek(&m);
-        CHECK_EQ(!!(sample.state.buttons & CTRL_BTN_LT), sample.state.lt == 255);
-        input_mailbox_ack(&m, sample.sequence);
-    }
-    CHECK_EQ(input_mailbox_peek(&m).state.buttons, state.buttons);
+    state.lx = 30;
+    CHECK_EQ(input_mailbox_put(&m, state, 600), 0);
+    CHECK_EQ(input_mailbox_put(&m, state, 700), 1);
+    CHECK_EQ(input_mailbox_peek(&m).state.lx, 30);
+    CHECK_EQ(input_mailbox_peek(&m).received_us, 700);
     /* Old BT completion after Xbox reconnect must not consume a new press. */
     input_sample_t old = input_mailbox_peek(&m);
     controller_state_t neutral = {0};
@@ -708,13 +749,19 @@ static void test_input_mailbox(void)
     input_mailbox_put(&m, state, 9000);
     CHECK(input_mailbox_peek(&m).sequence != old.sequence);
     input_mailbox_ack(&m, old.sequence);
-    CHECK_EQ(m.count, 1);
     CHECK_EQ(input_mailbox_peek(&m).state.buttons, CTRL_BTN_A);
-
+    CHECK_EQ(input_mailbox_peek(&m).received_us, 9000);
 }
 
 static void test_report_pacing(void)
 {
+    /* A sample arriving 1 ms after TX must not wait another 7 ms. */
+    CHECK(report_schedule_due(1001000, 1000000, 8, true, true, true));
+    CHECK(!report_schedule_due(1001000, 1000000, 8, false, true, true));
+    CHECK(!report_schedule_due(1001000, 1000000, 8, true, false, true));
+    CHECK(!report_schedule_due(1001000, 1000000, 8, true, true, false));
+    CHECK(report_schedule_due(1008000, 1000000, 8, false, true, true));
+    CHECK(!report_schedule_due(1007999, 1000000, 8, false, true, true));
     report_pacer_t p = {0};
     uint8_t report[49] = {1};
     int64_t now = 1000000;
@@ -735,19 +782,17 @@ static void test_report_pacing(void)
     CHECK(report_pacer_due(&p, report, now + 8000, false, true, false, 100));
     report_pacer_accepted(&p, report, now + 8000);
     CHECK(!report_pacer_due(&p, report, now + 16000, false, true, false, 100));
-    /* A rapid press/release behind an identical latest state still sends both edges. */
+    /* A rapid press/release with no intermediate send leaves only latest state. */
     input_mailbox_t m = {0};
     controller_state_t state = {0};
     state.buttons = CTRL_BTN_A;
     input_mailbox_put(&m, state, now);
     state.buttons = 0;
     input_mailbox_put(&m, state, now + 1000);
-    while (m.count) {
-        input_sample_t edge = input_mailbox_peek(&m);
-        CHECK(report_pacer_due(&p, report, now + 16000, true, true, false, 100));
-        input_mailbox_ack(&m, edge.sequence);
-    }
-    CHECK_EQ(m.count, 0);
+    input_sample_t latest = input_mailbox_peek(&m);
+    CHECK_EQ(latest.state.buttons, 0);
+    CHECK_EQ(latest.sequence, 2);
+    input_mailbox_ack(&m, latest.sequence);
 }
 
 int main(void)
@@ -789,6 +834,7 @@ int main(void)
     test_input_mailbox();
     test_xbox_parse();
     test_mapping();
+    test_battery_reporting();
     test_ps3_protocol();
     test_generic_button_mapping();
     test_generic_descriptor_layout();

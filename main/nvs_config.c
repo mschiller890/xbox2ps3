@@ -41,14 +41,9 @@ esp_err_t nvs_config_load(controller_mapping_config_t *cfg,
     }
 
     uint8_t v;
-    if (get_u8(h, NVS_KEY_DEADZONE, &v) == ESP_OK && v <= 40) {
-        cfg->deadzone_percent = v;
-    }
+    /* Legacy stick-shaping NVS keys are intentionally ignored. */
     if (get_u8(h, NVS_KEY_TRIGGER_THRESH, &v) == ESP_OK) {
         cfg->trigger_threshold = v;
-    }
-    if (get_u8(h, NVS_KEY_SWAP_STICKS, &v) == ESP_OK) {
-        cfg->swap_sticks = (v != 0);
     }
     if (get_u8(h, NVS_KEY_SWAP_TRIGGERS, &v) == ESP_OK) {
         cfg->swap_triggers = (v != 0);
@@ -73,9 +68,7 @@ esp_err_t nvs_config_save_mapping(const controller_mapping_config_t *cfg)
     if (err != ESP_OK) {
         return err;
     }
-    err = nvs_set_u8(h, NVS_KEY_DEADZONE, cfg->deadzone_percent);
-    if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_TRIGGER_THRESH, cfg->trigger_threshold);
-    if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_SWAP_STICKS, cfg->swap_sticks ? 1 : 0);
+    err = nvs_set_u8(h, NVS_KEY_TRIGGER_THRESH, cfg->trigger_threshold);
     if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_SWAP_TRIGGERS, cfg->swap_triggers ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);

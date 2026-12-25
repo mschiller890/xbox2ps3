@@ -5,6 +5,7 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "hid_l2cap_router.h"
 #include "latency.h"
 #include "ps3_bt.h"
 #include "freertos/FreeRTOS.h"
@@ -14,8 +15,26 @@
 
 static SemaphoreHandle_t s_lock;
 static bridge_snapshot_t s_state;
-static input_mailbox_t s_input;
+static uint32_t s_input_sequence;
+static uint32_t s_acked_sequence;
+static int64_t s_last_input_us;
 static bool s_verbose;
+
+/* Lock must be held. The router queue has depth 1 and xQueueOverwrite keeps
+ * only the newest state, so older intermediate controller frames are dropped. */
+static unsigned post_latest_locked(controller_state_t state, int64_t received_us)
+{
+    unsigned replaced = (s_input_sequence != 0 &&
+                         s_input_sequence != s_acked_sequence) ? 1 : 0;
+    input_sample_t sample = {
+        .state = state,
+        .received_us = received_us,
+        .sequence = ++s_input_sequence,
+    };
+    s_last_input_us = received_us;
+    hid_l2cap_router_post_latest_input(&sample);
+    return replaced;
+}
 
 static void lock(void)
 {
@@ -46,6 +65,9 @@ void bridge_state_init(void)
         s_lock = xSemaphoreCreateMutex();
     }
     memset(&s_state, 0, sizeof(s_state));
+    s_input_sequence = 0;
+    s_acked_sequence = 0;
+    s_last_input_us = 0;
     controller_mapping_default_config(&s_state.config);
     xbox_raw_state_reset(&s_state.raw);
     controller_map_state(&s_state.raw, &s_state.config, &s_state.mapped);
@@ -94,7 +116,7 @@ xbox_parse_result_t bridge_submit_xbox_report(uint8_t report_id,
 
     if (res == XBOX_PARSE_OK || (res == XBOX_PARSE_IGNORED &&
         (report_id == XBOX_REPORT_ID_GUIDE || report_id == XBOX_REPORT_ID_BATTERY))) {
-        replaced = input_mailbox_put(&s_input, s_state.mapped, received_us);
+        replaced = post_latest_locked(s_state.mapped, received_us);
         state_updated = true;
     }
     s_state.last_report_id = report_id;
@@ -112,21 +134,49 @@ xbox_parse_result_t bridge_submit_xbox_report(uint8_t report_id,
 bool bridge_peek_input(input_sample_t *out)
 {
     lock();
-    *out = input_mailbox_peek(&s_input);
-    bool edge = s_input.count != 0;
+    if (!hid_l2cap_router_peek_latest_input(out)) {
+        out->state = s_state.mapped;
+        out->received_us = 0;
+        out->sequence = s_input_sequence;
+    }
+    bool edge = false; /* latest-state only: the full report comparison detects changes */
     unlock();
     return edge;
 }
+
+void bridge_set_xbox_battery_percent(uint8_t percent)
+{
+    if (percent > 100) return;
+    lock();
+    bool changed = !s_state.raw.battery_valid || !s_state.raw.battery_percent_exact ||
+                   s_state.raw.battery_percent != percent;
+    xbox_apply_battery_percent(&s_state.raw, percent);
+    s_state.xbox_battery_reports++;
+    if (changed) {
+        controller_map_state(&s_state.raw, &s_state.config, &s_state.mapped);
+        /* Publish metadata without changing the last actual input timestamp. */
+        input_sample_t sample = {
+            .state = s_state.mapped,
+            .received_us = 0,
+            .sequence = ++s_input_sequence,
+        };
+        hid_l2cap_router_post_latest_input(&sample);
+    }
+    unlock();
+    if (changed) ps3_bt_notify_input();
+}
 void bridge_ack_input(uint32_t sequence)
 {
-    lock(); input_mailbox_ack(&s_input, sequence); unlock();
+    lock();
+    if (sequence > s_acked_sequence) s_acked_sequence = sequence;
+    unlock();
 }
 void bridge_reset_input_mailbox(void)
 {
     lock();
-    input_sample_t latest = s_input.latest;
-    s_input.head = s_input.count = 0;
-    s_input.latest = latest;
+    /* Latest-only queue has no backlog to clear; mark the current sample seen
+     * so a pre-reconnect edge cannot be replayed as new. */
+    s_acked_sequence = s_input_sequence;
     unlock();
 }
 
@@ -195,11 +245,7 @@ void bridge_set_config(const controller_mapping_config_t *cfg)
     s_state.config = *cfg;
     controller_map_state(&s_state.raw, &s_state.config, &s_state.mapped);
     if (s_state.raw.valid) {
-        unsigned replaced = input_mailbox_put(&s_input, s_state.mapped,
-                                              s_input.latest.received_us);
-        if (replaced == 2) latency_edge_overflow();
-    } else {
-        s_input.latest.state = s_state.mapped;
+        (void)post_latest_locked(s_state.mapped, s_last_input_us);
     }
     unlock();
     ps3_bt_notify_input();
@@ -228,7 +274,13 @@ void bridge_set_xbox_connected(bool connected)
     if (!connected) {
         xbox_raw_state_reset(&s_state.raw);
         controller_map_state(&s_state.raw, &s_state.config, &s_state.mapped);
-        input_mailbox_disconnect(&s_input, s_state.mapped);
+        input_sample_t neutral = {
+            .state = s_state.mapped,
+            .received_us = 0,
+            .sequence = s_input_sequence,
+        };
+        s_last_input_us = 0;
+        hid_l2cap_router_post_latest_input(&neutral);
     }
     unlock();
     if (!connected) ps3_bt_notify_input();

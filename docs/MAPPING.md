@@ -48,22 +48,16 @@ as are separate report-2 Guide updates. Verbose report logging remains off.
 
 ## Stick conversion
 
-Input axes are 16-bit little-endian values from the Xbox report, nominally
-`0..65535` with center around `32767`.
+Stick axes pass through directly in their original order (LX, LY, RX, RY).
+Xbox axes use 16-bit unsigned values; the PS3 HID report has 8-bit axes.
+The only conversion is `output = raw >> 8`, retaining bits 15..8.
+For example, `0 -> 0`, `32768 -> 128`, `33024 -> 129`, `65535 -> 255`.
+The lower eight bits cannot be represented in the existing PS3 report format.
 
-For each axis independently:
-
-1. `x = raw - 32767`, clamped to `[-32767, +32767]`.
-2. `dz = round(deadzone_percent * 32767 / 100)`.
-3. If `|x| <= dz`, output `128` (center).
-4. Otherwise `mag = round((|x| - dz) * 128 / (32767 - dz))`, clamped to
-   `0..128`.
-5. Output is `128 + mag` for positive and `128 - mag` for negative, clamped
-   to `0..255`.
-
-The deadzone is per-axis (not radial). Default deadzone is **10%**, range
-`0..40` (values above 40 are clamped to 40). Zero deadzone gives full range
-with a single center point.
+There is no bridge deadzone, response curve, smoothing, adjustable saturation,
+digital snapping, or stick swapping. Legacy stick settings in NVS are ignored.
+The former adjustment commands report that stick adjustments have been removed.
+The PS3/game can still apply its own deadzone and response curve.
 
 ## Trigger conversion
 
@@ -125,8 +119,31 @@ state so Guide stays held across normal input reports.
 
 Payload byte `0` follows the SDL battery layout:
 
-- bits `1..0`: capacity code `0..3` (shown as `battery_capacity` in `status`)
+- bits `1..0`: capacity code `0..3`, displayed as estimated 10/40/70/100%
 - bits `3..2`: `0` means charging/on USB (`battery_charging`)
+
+### BLE Battery Service and reporting
+
+BLE Battery Level (`0x180F` / `0x2A19`) is read once during connection setup.
+Notifications update it when supported; there is no battery polling in the input
+path. Only one-byte values in `0..100` are accepted. Battery notification
+subscription failures are optional and do not prevent HID input subscriptions.
+Read-only battery services still supply the initial value.
+
+The OLED dashboard shows `BAT: 57%` for BLE data, `BAT: EST 70%` for coarse HID
+data and `BAT: UNKNOWN` before any valid report. The input-screen icon shows
+proportional fill, or a question mark while unknown. `status` reports the value,
+source and whether the USB/charging indication is known. A BLE percentage alone
+does not establish charging state. Disconnect clears stale battery data.
+
+Battery metadata updates publish the latest state without incrementing input
+counts or fabricating an input-reception timestamp. Raw joystick conversion is
+unchanged. Native DS3-format reports carry the mapped battery byte; the generic
+HID path carries it in vendor data, so PS3 XMB battery display is not guaranteed
+until the console uses native DS3 handling.
+
+Coarse Xbox estimates follow [SDL's Xbox battery interpretation](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_xboxone.c).
+DS3 charge codes follow the [Linux Sony HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-sony.c).
 
 ## PS3 input report format (49 bytes on the wire)
 
@@ -146,7 +163,7 @@ The PS3 input report is built by `ps3_protocol_build_input_report()`:
 | `22..25` | Triangle, Circle, Cross, Square pressure (`0xFF`/`0x00`) |
 | `26..28` | `0x00` reserved |
 | `29` | `0x03` unplugged (Bluetooth) |
-| `30` | `0xEF` battery full/charged |
+| `30` | Xbox battery mapped to DS3 `0..5`, `0xEE` charging or `0xEF` charged; zero before valid data |
 | `31` | `0x16` Bluetooth connection |
 | `32..35` | `0x00` reserved |
 | `36..40` | `0x33 0x04 0x77 0x01 0xDE` fixed bytes from real DS3 captures |
@@ -179,24 +196,27 @@ Declared in the HID report descriptor and handled by `ps3_bt.c` /
 ## Configuration commands
 
 Mapping settings are held in RAM immediately and persisted to NVS with
-`save` (namespace `ps3bridge`, keys `dz`, `thr`, `sws`, `swt`).
+`save` (namespace `ps3bridge`, keys `thr`, `swt`).
 
 ```
 config                     # show current mapping
-deadzone <0-40>            # stick deadzone percent (default 10)
 threshold <0-255>          # analog trigger → L2/R2 digital threshold (default 24)
-swap_sticks [on|off]       # swap left/right sticks (and therefore LX/LY↔RX/RY)
 swap_triggers [on|off]     # swap LT/RT analog and digital
 save                       # persist mapping to NVS
-reset_config               # restore defaults (10%, 24, no swaps) and save
+reset_config               # restore threshold 24 and no trigger swap; sticks always raw
 ```
 
 Notes:
 
-- `deadzone` and `threshold` take effect immediately, but need `save` to
-  survive reboot. `swap_*` also take effect immediately; use `save` to persist.
-- `deadzone` values outside `0..40` are rejected by the command; the mapping
-  code also clamps to 40.
-- `swap_sticks` swaps both X and Y axes between sticks.
+- `threshold` and `swap_triggers` take effect immediately; use `save` to persist.
+- Stick settings are no longer loaded or saved; existing pairing keys remain intact.
 - Saved Xbox and PS3 Bluetooth addresses are separate NVS keys (`xmac`,
   `pmac`) and are managed with `xbox forget` / `ps3 forget` / pairing.
+
+### Battery hardware verification
+
+After flashing, the connected Xbox reported `battery=71% source=BLE charging=unknown`
+with three battery events, 319 input reports and zero malformed reports in the
+snapshot. See `artifacts/xbox-battery-live.txt`. Firmware build, flash hashes,
+portable protocol tests and sanitizer-backed BAS/state tests pass. PS3 HID was
+disconnected, so PS3 XMB battery presentation is not hardware-verified.

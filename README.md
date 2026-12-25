@@ -13,7 +13,9 @@ left completely unchanged. The intended setup is:
    **`Wireless Controller`** (VID `0x054C`, PID `0x0268`, Bluetooth gamepad
    Class of Device), so the PS3 can assign it as **P2**.
 4. Xbox input reports are parsed and mapped immediately. Changed state wakes
-   PS3 output (8 ms minimum spacing); identical idle state uses a 100 ms heartbeat.
+   PS3 output immediately when the previous controller ACL traffic completes; identical
+   idle state uses a 100 ms heartbeat. Startup and fixed-rate diagnostic modes
+   retain the configured interval (8 ms by default).
 
 The firmware also provides an optional **OLED status interface** (SSD1306 or
 SH1106 128×64 I2C), a **buzzer notification system**, and a **centralized
@@ -63,7 +65,7 @@ remaining on-hardware test procedure.
 ## Project layout
 
 ```
-Xbox-PS3-ESP32/
+xbox2ps3/
 ├── CMakeLists.txt            Top-level project, HID_DEV_MTU_SIZE=128
 ├── sdkconfig.defaults        ESP32 target, dual-mode Bluedroid, SDP 512, OLED/buzzer defaults
 ├── main/
@@ -107,7 +109,7 @@ Tested with **ESP-IDF v5.5.7** on Linux:
 
 ```sh
 source ~/esp-idf/export.sh
-cd Xbox-PS3-ESP32
+cd xbox2ps3
 idf.py build
 idf.py -p /dev/ttyUSB0 flash monitor
 ```
@@ -190,9 +192,7 @@ Connect at **115200 8N1** (also available through `idf.py monitor`). Type
 | `status` | Xbox/PS3/BT connection state, counters, battery, mapped state |
 | `diag on` / `diag off` | Enable/disable throttled per-report logging (`[XBOX RX]`, `[PS3 TX]`, feature reports) |
 | `config` | Show mapping configuration |
-| `deadzone <0-40>` | Set stick deadzone percent |
 | `threshold <0-255>` | Set analog→digital trigger threshold |
-| `swap_sticks [on\|off]` | Swap left/right sticks |
 | `swap_triggers [on\|off]` | Swap LT/RT |
 | `save` | Persist mapping to NVS |
 | `reset_config` | Restore default mapping and save |
@@ -257,7 +257,9 @@ is not patched by this project; see
 | Guide | PS button |
 | L3 / R3 click | L3 / R3 |
 
-Defaults: deadzone **10%**, trigger digital threshold **24/255**, no swaps.
+Sticks pass through raw, with only 16-bit to 8-bit wire conversion. No bridge
+deadzone, curve, smoothing, saturation adjustment, snapping, or stick swapping is applied.
+Legacy saved stick settings are ignored. Trigger digital threshold defaults to **24/255**; trigger swapping defaults off.
 The full table, conversion formulas and PS3 report byte layout are in
 [docs/MAPPING.md](docs/MAPPING.md).
 
@@ -332,6 +334,24 @@ snapshot.
   `L2CA_ConnectReq` to keep incoming PS3 HID connections on the HID device
   stack and route outgoing channels per target/role, avoiding the previous
   `ERR_SDP` / PS3 `8001000C` failure.
+
+## Xbox battery reporting
+
+The OLED dashboard and `status` show the controller's BLE battery percentage or
+an explicitly estimated level from Xbox HID report 4. Unknown stays unknown;
+battery data is cleared on disconnect. The input screen includes a battery icon.
+Battery values are also forwarded in the DS3 report rather than hardcoded full.
+PS3 XMB battery display depends on native DS3 handling; generic HID does not
+necessarily expose it. See [battery details](docs/MAPPING.md#ble-battery-service-and-reporting).
+
+## Gameplay build
+
+The default build uses 240 MHz and compiler performance optimization, with the
+periodic debug trace disabled. The bridge requests a 5 ms Classic poll interval
+once after each PS3 HID connection; `latency` reports the asynchronous result and
+controller queue busy time. Peer acceptance and actual gameplay timing still
+need hardware verification. Raw joystick axes remain unchanged apart from the
+required wire-width conversion.
 
 ## Important limitations
 

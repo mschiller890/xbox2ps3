@@ -9,6 +9,9 @@
 extern "C" {
 #endif
 
+/* Apply a standard BLE Battery Level value. Reject reserved values >100. */
+bool xbox_apply_battery_percent(xbox_raw_state_t *state, uint8_t percent);
+
 /* Report IDs used by the Xbox One S (model 1708) over Bluetooth Classic HID. */
 #define XBOX_REPORT_ID_INPUT   1u
 #define XBOX_REPORT_ID_GUIDE   2u

@@ -8,6 +8,7 @@
 #include "config.h"
 #include "controller_state.h"
 #include "ps3_bt.h"
+#include "xbox_ble.h"
 #include "xbox_bt.h"
 
 #include "esp_bt.h"
@@ -170,6 +171,39 @@ static void gap_cb(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param)
 
 void hid_l2cap_router_init(void);
 
+static bool s_radio_scan_disabled;
+
+void bt_glue_update_radio_scan(void)
+{
+    bool both_connected = xbox_bt_is_connected() && ps3_bt_is_connected();
+    if (both_connected && !s_radio_scan_disabled) {
+        s_radio_scan_disabled = true;
+        esp_err_t err = esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE,
+                                                 ESP_BT_NON_DISCOVERABLE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Disable Classic scan mode failed: %s", esp_err_to_name(err));
+        }
+        err = esp_bt_gap_cancel_discovery();
+        if (err != ESP_OK) {
+            ESP_LOGD(TAG, "No active Classic inquiry to cancel: %s", esp_err_to_name(err));
+        }
+        err = xbox_ble_scan_stop();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Stop BLE scanning failed: %s", esp_err_to_name(err));
+        }
+        ESP_LOGI(TAG, "Xbox+PS3 connected: Classic scan and BLE scanning disabled");
+    } else if (!both_connected && s_radio_scan_disabled) {
+        s_radio_scan_disabled = false;
+        esp_err_t err = esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE,
+                                                 ESP_BT_GENERAL_DISCOVERABLE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Restore Classic scan mode failed: %s", esp_err_to_name(err));
+        } else {
+            ESP_LOGI(TAG, "Xbox or PS3 link down: Classic scan mode restored");
+        }
+    }
+}
+
 esp_err_t bt_glue_init(void)
 {
     hid_l2cap_router_init();
@@ -177,8 +211,9 @@ esp_err_t bt_glue_init(void)
 
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     bt_cfg.mode = ESP_BT_MODE_BTDM;
-    bt_cfg.bt_max_acl_conn = 3;
-    bt_cfg.bt_max_sync_conn = 1;
+    /* Keep connection counts from Kconfig: two Classic ACL links and no
+     * synchronous audio links. Overriding these disagrees with SDK memory
+     * reservations and reserves controller resources the bridge never uses. */
 
     err = esp_bt_controller_init(&bt_cfg);
     if (err != ESP_OK) {

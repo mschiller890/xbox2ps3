@@ -319,6 +319,11 @@ static bool write_char_descr(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t 
     return WAIT_CB() && s_operation_status == ESP_GATT_OK;
 }
 
+static bool battery_level_valid(const uint8_t *data, uint16_t len)
+{
+    return data && len == 1 && data[0] <= 100;
+}
+
 static bool attach_report_listeners(esp_gatt_if_t gattc_if, esp_hidh_dev_t *dev)
 {
     if (dev == NULL || !dev->connected || s_setup_aborted) {
@@ -335,7 +340,7 @@ static bool attach_report_listeners(esp_gatt_if_t gattc_if, esp_hidh_dev_t *dev)
         if (event_loop_handle &&
                 read_char(gattc_if, dev->ble.conn_id, dev->ble.battery_handle,
                           ESP_GATT_AUTH_REQ_NO_MITM, &rdata, &rlen) == ESP_GATT_OK &&
-                rlen >= 1 && rdata != NULL) {
+                battery_level_valid(rdata, rlen)) {
             esp_hidh_event_data_t p = {0};
             p.battery.dev = dev;
             p.battery.level = rdata[0];
@@ -344,11 +349,17 @@ static bool attach_report_listeners(esp_gatt_if_t gattc_if, esp_hidh_dev_t *dev)
         }
         free(rdata);
 
-        if (!register_for_notify(gattc_if, dev->addr.bda, dev->ble.battery_handle)) return false;
         if (dev->ble.battery_ccc_handle) {
-            //Write CCC descr to enable notifications
-            if (!write_char_descr(gattc_if, dev->ble.conn_id, dev->ble.battery_ccc_handle, 2, (uint8_t *)&ccc_data, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NO_MITM)) return false;
+            /* Battery is optional. Read-only BAS needs no subscription;
+             * unavailable battery notifications must not disable game input. */
+            if (!register_for_notify(gattc_if, dev->addr.bda, dev->ble.battery_handle) ||
+                !write_char_descr(gattc_if, dev->ble.conn_id, dev->ble.battery_ccc_handle,
+                                  2, (uint8_t *)&ccc_data, ESP_GATT_WRITE_TYPE_NO_RSP,
+                                  ESP_GATT_AUTH_REQ_NO_MITM)) {
+                ESP_LOGW(TAG, "Battery notifications unavailable; keeping HID input");
+            }
         }
+        if (s_setup_aborted || !dev->connected) return false;
     }
 
     bool subscribed = false;
@@ -523,6 +534,7 @@ void esp_hidh_gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
         if (event_loop_handle) {
             esp_hidh_event_data_t p = {0};
             if (p_data->notify.handle == dev->ble.battery_handle) {
+                if (!battery_level_valid(p_data->notify.value, p_data->notify.value_len)) break;
                 p.battery.dev = dev;
                 p.battery.level = p_data->notify.value[0];
                 esp_event_post_to(event_loop_handle, ESP_HIDH_EVENTS, ESP_HIDH_BATTERY_EVENT, &p, sizeof(esp_hidh_event_data_t), portMAX_DELAY);

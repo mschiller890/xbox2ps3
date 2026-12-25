@@ -5,7 +5,8 @@
 /* Five one-second buckets: bounded storage, no logging in the data path. */
 typedef enum {
     LAT_RX_INTERVAL, LAT_PARSE, LAT_UPDATE, LAT_BUILD, LAT_API,
-    LAT_RX_SUBMIT, LAT_STACK, LAT_TX_INTERVAL, LAT_SUBMIT_INTERVAL, LAT_RX_HANDOFF, LAT_METRICS
+    LAT_RX_SUBMIT, LAT_STACK, LAT_TX_INTERVAL, LAT_SUBMIT_INTERVAL, LAT_RX_HANDOFF,
+    LAT_ACL_BUSY, LAT_METRICS
 } latency_metric_t;
 typedef struct { uint64_t sum; uint32_t count, max; } latency_stat_t;
 typedef struct {

@@ -108,17 +108,15 @@ static void draw_dpad(display_canvas_t *c, int x, int y, uint32_t buttons)
 static void draw_battery(display_canvas_t *c, int x, int y,
                          const xbox_raw_state_t *raw)
 {
-    if (!raw || !raw->battery_valid) return;
     gfx_rect(c, x, y, 20, 9, true);
     gfx_fill_rect(c, x + 20, y + 2, 2, 5, true);
-    int segments = (int)raw->battery_capacity + 1;
-    if (segments < 1) segments = 1;
-    if (segments > 4) segments = 4;
-    int inner_w = 17;
-    int seg_w = (inner_w - 3) / 4;
-    for (int i = 0; i < segments; i++) {
-        gfx_fill_rect(c, x + 2 + i * (seg_w + 1), y + 2, seg_w, 5, true);
+    if (!raw || !raw->battery_valid) {
+        gfx_draw_text(c, x + 7, y + 1, "?", 1, true);
+        return;
     }
+    int fill = ((int)raw->battery_percent * 16 + 50) / 100;
+    if (fill > 16) fill = 16;
+    if (fill > 0) gfx_fill_rect(c, x + 2, y + 2, fill, 5, true);
 }
 
 /* ---------- notification mapping ---------- */
@@ -445,7 +443,6 @@ void display_render_dashboard(display_canvas_t *c,
                               const bridge_snapshot_t *bridge,
                               uint8_t page)
 {
-    (void)bridge;
     gfx_clear(c);
     draw_header(c, "XBOX2PS3", page);
 
@@ -461,7 +458,15 @@ void display_render_dashboard(display_canvas_t *c,
                    ps_good, ps_err);
 
     gfx_hline(c, 1, 34, DISPLAY_WIDTH - 2, true);
-    gfx_draw_text(c, 2, 36, "INPUT: XBOX ONE", 1, true);
+    char battery_text[24];
+    if (bridge && bridge->raw.battery_valid) {
+        snprintf(battery_text, sizeof(battery_text), "BAT: %s%u%%%s",
+                 bridge->raw.battery_percent_exact ? "" : "EST ", bridge->raw.battery_percent,
+                 bridge->raw.battery_power_known && bridge->raw.battery_charging ? " USB" : "");
+    } else {
+        snprintf(battery_text, sizeof(battery_text), "BAT: UNKNOWN");
+    }
+    gfx_draw_text(c, 2, 36, battery_text, 1, true);
     gfx_draw_text(c, 2, 45, "OUTPUT: DUALSHOCK 3", 1, true);
     gfx_hline(c, 1, 54, DISPLAY_WIDTH - 2, true);
 

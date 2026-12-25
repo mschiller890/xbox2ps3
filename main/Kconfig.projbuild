@@ -145,10 +145,17 @@ endmenu
 menu "Bridge latency investigation (no confirmed hardware fix)"
 config BRIDGE_LATENCY_TRACE
     bool "Deferred latency trace and five-second statistics"
-    default y if COMPILER_OPTIMIZATION_DEBUG
     default n
 config BRIDGE_LATENCY_RAW_EVENTS
     bool "Print every timestamped trace event (serial output can perturb timing)"
+    depends on BRIDGE_LATENCY_TRACE
+    default n
+config BRIDGE_LATENCY_LOG_DEFER
+    bool "Route ESP_LOG through the deferred trace log sink"
+    depends on BRIDGE_LATENCY_TRACE
+    default n
+config BRIDGE_LATENCY_STICK_LOG
+    bool "Record mapped stick bytes per peeked sample (measurement only)"
     depends on BRIDGE_LATENCY_TRACE
     default n
 config BRIDGE_EXP_IDENTITY
@@ -158,8 +165,12 @@ config BRIDGE_EXP_RESTORE_PM
     bool "E2: restore stock power manager (baseline already disables it)"
     default n
 config BRIDGE_EXP_DISABLE_SNIFF
-    bool "E2: mask sniff in PS3 link policy writes (internal IDF 5.5.7 ABI)"
-    default n
+    bool "Disable Classic sniff/park/hold (Active Mode only, IDF 5.5.7 ABI)"
+    default y
+    help
+        Force Classic link-policy writes to Active Mode only by clearing the
+        HCI hold, sniff and park bits. Keeps the PS3 link polling instead of
+        sleeping between HID reports.
 config BRIDGE_EXP_QOS
     bool "E3: override outgoing HID QoS"
     default n

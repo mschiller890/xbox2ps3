@@ -35,8 +35,12 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "ps3_tx_gate.h"
 #include "xbox_bt.h"
 #include "controller_state.h"
+#include "hid_l2cap_router.h"
 #include "latency.h"
 #include "latency_trace.h"
 #include "ps3_bt.h"
@@ -112,6 +116,11 @@ static cid_info_t s_cid_map[CID_MAP_SIZE];
 
 static uint32_t s_last_tx_log_ms;
 static uint32_t s_last_tx_report_log_ms;
+
+/* Depth-1 latest-state slot shared with the Classic transmitter. The Xbox
+ * HID callback overwrites it without blocking; stale intermediate frames are
+ * dropped instead of forming a FIFO. */
+static QueueHandle_t s_latest_input_q;
 
 extern uint8_t __real_hidd_conn_reg(void);
 extern uint8_t __real_hidh_conn_reg(void);
@@ -208,6 +217,7 @@ static void cid_map_add(uint16_t cid, uint16_t psm, bool incoming)
 
 static void cid_map_remove(uint16_t cid)
 {
+    ps3_tx_gate_disconnect(cid);
     for (int i = 0; i < CID_MAP_SIZE; i++) {
         if (s_cid_map[i].valid && s_cid_map[i].cid == cid) {
             s_cid_map[i].valid = false;
@@ -257,11 +267,15 @@ static void proxy_connect_cfm(uint16_t cid, uint16_t result)
 {
     int idx = cid_psm_index(cid);
     ESP_LOGI(TAG, "RX connect_cfm cid=0x%04x result=%u", cid, result);
-    if (idx < 0) return;
+    if (idx < 0) {
+        cid_map_remove(cid);
+        return;
+    }
     const router_appl_info_t *real = (const router_appl_info_t *)s_dev_cb[idx];
     if (real && real->connect_cfm) {
         real->connect_cfm(cid, result);
     }
+    if (result != 0) cid_map_remove(cid);
 }
 
 static void proxy_connect_pnd(uint16_t cid)
@@ -299,7 +313,10 @@ static void proxy_disconnect_ind(uint16_t cid, bool ack_needed)
     const cid_info_t *info = cid_map_find(cid);
     ESP_LOGI(TAG, "RX disconnect_ind cid=0x%04x psm=0x%04x ack=%d",
              cid, info ? info->psm : 0, ack_needed ? 1 : 0);
-    if (idx < 0) return;
+    if (idx < 0) {
+        cid_map_remove(cid);
+        return;
+    }
     const router_appl_info_t *real = (const router_appl_info_t *)s_dev_cb[idx];
     if (real && real->disconnect_ind) {
         real->disconnect_ind(cid, ack_needed);
@@ -313,7 +330,10 @@ static void proxy_disconnect_cfm(uint16_t cid, uint16_t result)
     const cid_info_t *info = cid_map_find(cid);
     ESP_LOGI(TAG, "RX disconnect_cfm cid=0x%04x psm=0x%04x result=%u",
              cid, info ? info->psm : 0, result);
-    if (idx < 0) return;
+    if (idx < 0) {
+        cid_map_remove(cid);
+        return;
+    }
     const router_appl_info_t *real = (const router_appl_info_t *)s_dev_cb[idx];
     if (real && real->disconnect_cfm) {
         real->disconnect_cfm(cid, result);
@@ -396,6 +416,25 @@ void hid_l2cap_router_init(void)
         init_proxy_table(i);
     }
     memset(s_cid_map, 0, sizeof(s_cid_map));
+    if (!s_latest_input_q) {
+        s_latest_input_q = xQueueCreate(1, sizeof(input_sample_t));
+        if (!s_latest_input_q) {
+            ESP_LOGE(TAG, "Could not create latest-input queue");
+        }
+    }
+}
+
+void hid_l2cap_router_post_latest_input(const input_sample_t *sample)
+{
+    if (s_latest_input_q && sample) {
+        (void)xQueueOverwrite(s_latest_input_q, sample);
+    }
+}
+
+bool hid_l2cap_router_peek_latest_input(input_sample_t *out)
+{
+    if (!s_latest_input_q || !out) return false;
+    return xQueuePeek(s_latest_input_q, out, 0) == pdTRUE;
 }
 
 uint8_t __wrap_hidh_conn_reg(void)
@@ -511,7 +550,9 @@ uint8_t __wrap_L2CA_DataWrite(uint16_t cid, void *p_msg)
     bool input = info && info->device && info->psm == HID_PSM_INTERRUPT &&
                  hdr && hdr->len >= 2 && hdr->data[hdr->offset] == 0xA1 &&
                  hdr->data[hdr->offset + 1] == 1;
+    if (input) ps3_tx_gate_begin(cid);
     uint8_t result = __real_L2CA_DataWrite(cid, p_msg);
+    if (input) ps3_tx_gate_update();
     /* 0 = failed, 1 = accepted, 2 = accepted/congested in IDF 5.5.7. */
     /* HID_DevSendReport wrapper accounts for failure exactly once. */
     if (input) bridge_note_ps3_queue(L2CA_FlushChannel(cid, 0));
@@ -603,20 +644,22 @@ static void observe_ps3_radio(void)
 
 /* Confirmed internal ABI: stack/include/stack/btm_api.h, hcidefs.h;
  * default policy originates in bta/dm/bta_dm_act.c and btm/btm_acl.c.
- * No unsupported public GAP sniff function is used. */
+ * No unsupported public GAP sniff function is used. Clearing hold/sniff/park
+ * forces Active Mode only on both Classic links (PS3 and Classic Xbox). */
 extern uint8_t __real_BTM_SetLinkPolicy(uint8_t *bda, uint16_t *settings);
 uint8_t __wrap_BTM_SetLinkPolicy(uint8_t *bda, uint16_t *settings)
 {
 #if CONFIG_BRIDGE_EXP_DISABLE_SNIFF
-    uint8_t target[6];
-    if (settings && ps3_bt_has_target(target) && memcmp(target,bda,6)==0) {
-        uint16_t policy=*settings & ~0x0004; /* HCI_ENABLE_SNIFF_MODE */
-        uint8_t result=__real_BTM_SetLinkPolicy(bda,&policy);
-        trace_event(TRACE_POLICY,esp_timer_get_time(),((uint32_t)policy<<8)|result);
+    if (settings) {
+        uint16_t policy = *settings & ~0x000E; /* HOLD | SNIFF | PARK */
+        *settings = policy;
+        uint8_t result = __real_BTM_SetLinkPolicy(bda, settings);
+        trace_event(TRACE_POLICY, esp_timer_get_time(),
+                    ((uint32_t)policy << 8) | result);
         return result;
     }
 #endif
-    return __real_BTM_SetLinkPolicy(bda,settings);
+    return __real_BTM_SetLinkPolicy(bda, settings);
 }
 
 /* BOOLEAN is bool in bt/common/include/bt_common.h; signature confirmed

@@ -108,7 +108,7 @@ observed `Mapped` values or PASS/FAIL in the notes.
 - [ ] Power ESP32; confirm clean boot lines from Stage 1 and `ps3 info` MAC.
 - [ ] On PS3: **Settings → Accessory Settings → Manage Bluetooth Devices →
       Register New Device**.
-- [ ] `Wireless Controller` (with the ESP32 MAC from `ps3 info`) appears in
+- [ ] `ESP32 Controller` (with the ESP32 MAC from `ps3 info`) appears in
       the scan.
 - [ ] Select it; if prompted for passkey/PIN enter `0000`.
 - [ ] Record PS3 screen behavior/messages: ______________
@@ -188,3 +188,15 @@ Save and attach (or summarize in docs/VERIFICATION.md):
   reports; otherwise it disconnects after 2 s and retries.
 - **P1/P2 order:** connect DualSense first so it stays P1; the bridge should
   take the next controller slot (P2).
+
+
+## Rumble result — 2026-12-29
+
+- [x] Local ESP32 test physically vibrates the tested Xbox controller.
+- [x] PS3 gamepad-tester vibration reaches the Xbox through the corrected bridge payload.
+- [x] Motors stop when vibration is stopped in the tester.
+- [x] Live ESP32 status shows zero Xbox write failures during that capture.
+- [ ] Repeat across games, standby and cold-boot/reconnect combinations.
+
+This records the tested setup only. Use the corrected PS3 payload documented
+in the matching DualSense-PS3 fork; the first rumble archive was withdrawn.

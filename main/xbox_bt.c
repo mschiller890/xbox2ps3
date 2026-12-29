@@ -48,6 +48,57 @@ typedef struct {
 static xbox_ctx_t s_ctx;
 static TaskHandle_t s_task;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static portMUX_TYPE s_rumble_mux = portMUX_INITIALIZER_UNLOCKED;
+static rumble_state_t s_rumble;
+
+bool xbox_bt_submit_rumble(uint8_t id, const uint8_t *data, size_t len)
+{
+    portENTER_CRITICAL(&s_rumble_mux);
+    bool ok = rumble_parse(&s_rumble, id, data, len, esp_timer_get_time() / 1000);
+    portEXIT_CRITICAL(&s_rumble_mux);
+    if (ok && s_task) xTaskNotifyGive(s_task);
+    return ok;
+}
+void xbox_bt_stop_rumble(void)
+{
+    portENTER_CRITICAL(&s_rumble_mux);
+    rumble_stop(&s_rumble);
+    portEXIT_CRITICAL(&s_rumble_mux);
+    if (s_task) xTaskNotifyGive(s_task);
+}
+void xbox_bt_get_rumble(rumble_state_t *out)
+{
+    portENTER_CRITICAL(&s_rumble_mux);
+    *out = s_rumble;
+    portEXIT_CRITICAL(&s_rumble_mux);
+}
+/* Strong implementation of the local BLE component's optional write hook. */
+void bridge_hidh_output_complete(void *dev, uint8_t id, int status)
+{
+    if (dev != s_ctx.dev || id != 3) return;
+    portENTER_CRITICAL(&s_rumble_mux);
+    rumble_complete(&s_rumble, status == ESP_OK);
+    portEXIT_CRITICAL(&s_rumble_mux);
+    if (s_task) xTaskNotifyGive(s_task);
+}
+static void reset_rumble_link(void)
+{
+    portENTER_CRITICAL(&s_rumble_mux);
+    memset(&s_rumble, 0, sizeof(s_rumble));
+    portEXIT_CRITICAL(&s_rumble_mux);
+}
+static void handle_rumble(void)
+{
+    if (!s_ctx.connected || !s_ctx.dev) return;
+    uint8_t packet[8];
+    portENTER_CRITICAL(&s_rumble_mux);
+    bool due = rumble_prepare(&s_rumble, esp_timer_get_time() / 1000, packet);
+    portEXIT_CRITICAL(&s_rumble_mux);
+    if (!due) return;
+    esp_hidh_dev_t *dev = s_ctx.dev;
+    esp_err_t err = esp_hidh_dev_output_set(dev, 0, 3, packet, sizeof(packet));
+    if (err != ESP_OK) bridge_hidh_output_complete(dev, 3, err);
+}
 
 /* Requests posted from other contexts/tasks */
 static volatile bool s_req_scan;
@@ -344,6 +395,11 @@ static void xbox_hidh_event(void *handler_args, esp_event_base_t base, int32_t i
         bridge_set_xbox_battery_percent(param->battery.level);
         break;
 
+    case ESP_HIDH_FEATURE_EVENT:
+        if (param->feature.trans_type == ESP_HID_TRANS_SET_REPORT)
+            bridge_hidh_output_complete(param->feature.dev, 3, param->feature.status);
+        break;
+
     default:
         break;
     }
@@ -458,6 +514,7 @@ static void handle_events(void)
         s_ctx.retry_count = 0;
         s_ctx.open_count++;
         s_ctx.connected_ms = now_ms();
+        reset_rumble_link();
         s_ctx.input_warning_shown = false;
         s_ctx.last_report_ms = now_ms();
         s_ctx.discovering = false;
@@ -493,6 +550,7 @@ static void handle_events(void)
         s_ctx.connected = false;
         s_ctx.connecting = false;
         s_ctx.dev = NULL;
+        reset_rumble_link();
         s_ctx.close_count++;
         s_ctx.pairing = false;
         if (was_connected) {
@@ -635,6 +693,7 @@ static void xbox_task(void *arg)
     while (s_ctx.running) {
         uint32_t t = now_ms();
         handle_events();
+        handle_rumble();
 
         if (!s_ctx.connected && !s_ctx.connecting && !s_inquiry_paused) {
             if (s_ctx.has_target) {

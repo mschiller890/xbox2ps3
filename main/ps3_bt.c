@@ -329,6 +329,7 @@ static void ps3_hidd_event(void *handler_args, esp_event_base_t base, int32_t id
         } else if (trans == ESP_HID_TRANS_SET_REPORT) {
             if (rtype == ESP_HID_REPORT_TYPE_OUTPUT) {
                 bridge_note_ps3_output_report();
+                (void)xbox_bt_submit_rumble(report_id, param->feature.data, param->feature.length);
                 if (bridge_get_diag_verbose()) ESP_LOGI(TAG, "PS3 SET_REPORT output id=0x%02X len=%u",
                          report_id, (unsigned)param->feature.length);
                 esp_bt_hid_device_report_error(ESP_HID_PAR_HANDSHAKE_RSP_SUCCESS);
@@ -363,7 +364,9 @@ static void ps3_hidd_event(void *handler_args, esp_event_base_t base, int32_t id
 
     case ESP_HIDD_OUTPUT_EVENT:
         bridge_note_ps3_output_report();
-        if (bridge_get_diag_verbose()) ESP_LOGI(TAG, "PS3 output report id=0x%02X len=%u (LED/rumble ignored)",
+        (void)xbox_bt_submit_rumble((uint8_t)param->output.report_id,
+                                    param->output.data, param->output.length);
+        if (bridge_get_diag_verbose()) ESP_LOGI(TAG, "PS3 output report id=0x%02X len=%u",
                  param->output.report_id, (unsigned)param->output.length);
         diag_log_ps3_feature((uint8_t)param->output.report_id, false,
                              param->output.data, param->output.length, NULL, 0);
@@ -678,6 +681,7 @@ static void ps3_task(void *arg)
 
         if (s_hidd_disconnected) {
             s_hidd_disconnected = false;
+            xbox_bt_stop_rumble();
             bool was_connected = s_ctx.connected;
             s_ctx.connected = false;
             latency_link_reset();

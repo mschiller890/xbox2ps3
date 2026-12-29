@@ -2,6 +2,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+#include "rumble.h"
 #include "esp_err.h"
 #include "esp_gap_bt_api.h"
 
@@ -34,6 +36,9 @@ void xbox_bt_set_inquiry_paused(bool paused);
 bool xbox_bt_inquiry_paused(void);
 /* Task-side temporary BLE close for initial PS3 setup; bonds are retained. */
 void xbox_bt_prepare_ps3_registration(void);
+bool xbox_bt_submit_rumble(uint8_t report_id, const uint8_t *data, size_t len);
+void xbox_bt_stop_rumble(void);
+void xbox_bt_get_rumble(rumble_state_t *out);
 
 #ifdef __cplusplus
 }

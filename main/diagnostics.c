@@ -147,6 +147,12 @@ void diag_print_status(void)
     } else {
         printf("      battery=unknown (controller has not reported it)\n");
     }
+    rumble_state_t rumble;
+    xbox_bt_get_rumble(&rumble);
+    printf("Rumble: PS3=%lu sent=%lu failures=%lu pending=%s blocked=%s\n",
+           (unsigned long)rumble.received, (unsigned long)rumble.submitted,
+           (unsigned long)rumble.failures, rumble.pending ? "yes" : "no",
+           rumble.blocked ? "yes" : "no");
     printf("PS3:  local_mac=%s connected=%s enabled=%s ps3_mac=%s\n",
            local_str, s.ps3_connected ? "yes" : "no",
            s.ps3_enabled ? "yes" : "no", s.ps3_mac);
@@ -283,6 +289,7 @@ static void print_help(void)
     printf("\nCommands:\n"
            "  help                         Show this help\n"
            "  status                       Print Xbox/PS3/BT status\n"
+           "  rumble test|stop             Short vibration test / stop motors\n"
            "  latency [reset]              Rolling timing/counters (quiet RX)\n"
            "  ps3 interval 40|10|8         Output period, milliseconds\n"
            "  ps3 flow on|off              Bound outstanding stack reports\n"
@@ -331,6 +338,15 @@ static void handle_command(char *line)
         print_help();
     } else if (strcmp(cmd, "status") == 0) {
         diag_print_status();
+    } else if (strcmp(cmd, "rumble") == 0) {
+        char *arg = strtok_r(NULL, " \t\r\n", &saveptr);
+        if (arg && strcmp(arg, "stop") == 0) xbox_bt_stop_rumble();
+        else if (arg && strcmp(arg, "test") == 0 && xbox_bt_is_connected()) {
+            uint8_t test[48] = {0};
+            test[1] = test[3] = 30; test[2] = 1; test[4] = 128;
+            (void)xbox_bt_submit_rumble(1, test, sizeof(test));
+            printf("Queued 300 ms rumble test\n");
+        } else printf("usage: rumble test|stop (Xbox must be connected for test)\n");
     } else if (strcmp(cmd, "latency") == 0) {
         char *arg = strtok_r(NULL, " \t\r\n", &saveptr);
         if (arg && strcmp(arg, "reset") == 0) latency_reset();

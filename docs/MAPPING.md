@@ -42,7 +42,7 @@ This corrects the observed L3→Cross and R3→Circle mismatch caused by sending
 Sony's native bit order to the generic HID path. The numbering is corroborated
 by [ps3-usb-hid](https://github.com/jiggak/ps3-usb-hid/blob/master/src/twelve.c).
 The descriptor now advertises the D-pad hat; if the console caches the old
-one, remove the adapter's Wireless Controller registration and register again.
+one, remove the adapter's Bluetooth registration and register again.
 Guide bits embedded in Xbox report 1 are preserved through controller mapping,
 as are separate report-2 Guide updates. Verbose report logging remains off.
 
@@ -191,7 +191,7 @@ Declared in the HID report descriptor and handled by `ps3_bt.c` /
 | `0xF5` | GET/SET | 7 bytes | `01 <host MAC>`; SET accepts `01 <mac>` or `01 00 <mac>` |
 | `0xF7` | GET | 11 bytes | Calibration block `00 02 EC 02 D4 01 05 FF 14 33 00` |
 | `0xF8` | GET | 4 bytes | Status `01 00 00 00` |
-| `0x01` output | OUTPUT | up to 48 bytes | LEDs/rumble accepted and logged/ignored |
+| `0x01` output | OUTPUT | 48 bytes | Small/large rumble forwarded to Xbox; LEDs accepted |
 
 ## Configuration commands
 
@@ -220,3 +220,40 @@ with three battery events, 319 input reports and zero malformed reports in the
 snapshot. See `artifacts/xbox-battery-live.txt`. Firmware build, flash hashes,
 portable protocol tests and sanitizer-backed BAS/state tests pass. PS3 HID was
 disconnected, so PS3 XMB battery presentation is not hardware-verified.
+
+## Rumble forwarding
+
+The PS3 bridge payload advertises actuator support for the allowlisted ESP32.
+It reads the kernel's existing motor request fields and sends standard DS3
+output report 1 on HID interrupt. Generic input decoding and raw axes are kept.
+The payload is an independent 4.93 CEX candidate; install/restart is required.
+
+The ESP32 accepts both interrupt output and control SET_REPORT output. It maps
+DS3 small-motor on/off to Xbox high-frequency intensity 0/100, and large-motor
+0..255 to Xbox low-frequency 0..100. Trigger motors remain zero. DS3 duration
+FF is indefinite until stop; other durations are in 10 ms units.
+
+Xbox output report 3 uses acknowledged BLE writes. Only one write is pending;
+new requests overwrite the desired state, and stop replaces older effects.
+Writes are spaced at least 50 ms apart. Active effects use requested 500 ms
+single pulses refreshed every 250 ms, so host failure does not program a
+multi-minute vibration. A missing ACK blocks further writes after one second;
+three failed writes block rumble until the next Xbox connection. PS3 disconnect
+requests stop; Xbox reconnect discards old effects and sends an initial stop.
+Rumble processing runs in the Xbox worker, outside input/PS3 callbacks.
+
+Use `rumble test` for a 300 ms local test and `rumble stop` to stop. `status`
+shows request, submission, failure, pending and blocked counters. These test
+commands do not prove that games or the PS3-side capability path are working.
+The protocol layout follows [SDL Xbox Bluetooth output](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_xboxone.c).
+
+
+Runtime verification on 2026-12-29: the user confirmed both the local test and
+vibration/stop from a PS3 gamepad tester. Live PS3 state showed motor requests
+and 50-byte bridge sends; ESP32 status reported zero Xbox write failures.
+The original PS3 rumble candidate omitted compiler helpers and caused a boot
+hang; use the corrected `.sfpr` packaging from the
+[matching PS3 project](https://github.com/mschiller890/DualSense-PS3/blob/main/docs/ESP32_PS_BUTTON.md).
+Opening the CP2102 serial port can restart this board and drop its PS3 link.
+Keep one connection open and confirm both links before interpreting a rumble
+test. Broader gameplay, standby and reconnect coverage remains outstanding.

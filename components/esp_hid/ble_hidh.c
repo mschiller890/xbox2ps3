@@ -319,6 +319,8 @@ static bool write_char_descr(esp_gatt_if_t gattc_if, uint16_t conn_id, uint16_t 
     return WAIT_CB() && s_operation_status == ESP_GATT_OK;
 }
 
+void bridge_hidh_output_complete(void *dev, uint8_t id, int status);
+
 static bool battery_level_valid(const uint8_t *data, uint16_t len)
 {
     return data && len == 1 && data[0] <= 100;
@@ -495,6 +497,10 @@ void esp_hidh_gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
             break;
         }
         dev->status = p_data->write.status;
+        report = esp_hidh_dev_get_report_by_handle(dev, p_data->write.handle);
+        if (report && report->report_type == ESP_HID_REPORT_TYPE_OUTPUT)
+            bridge_hidh_output_complete(dev, report->report_id,
+                                       p_data->write.status == ESP_GATT_OK ? ESP_OK : ESP_FAIL);
         if (p_data->write.status) {
             ESP_LOGE(TAG, "WRITE_CHAR: conn_id %d, handle %d, status 0x%x", p_data->write.conn_id, p_data->write.handle, p_data->write.status);
         }
@@ -639,6 +645,11 @@ void esp_hidh_gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
 /*
  * Public Functions
  * */
+
+__attribute__((weak)) void bridge_hidh_output_complete(void *dev, uint8_t id, int status)
+{
+    (void)dev; (void)id; (void)status;
+}
 
 static esp_err_t esp_ble_hidh_dev_close(esp_hidh_dev_t *dev)
 {

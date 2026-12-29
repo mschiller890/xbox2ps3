@@ -20,6 +20,8 @@ CFLAGS="-std=c11 -Wall -Wextra -Werror -O2 -g"
   -o "$OUT/test_main"
 
 "$OUT/test_main"
+"$CC" $CFLAGS -I"$PROJECT_DIR/main" "$SCRIPT_DIR/test_rumble.c" -o "$OUT/test_rumble"
+"$OUT/test_rumble"
 python3 "$SCRIPT_DIR/test_ble_recovery.py"
 python3 "$SCRIPT_DIR/test_battery.py"
 

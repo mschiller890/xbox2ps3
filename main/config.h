@@ -3,7 +3,7 @@
 #if CONFIG_BRIDGE_EXP_IDENTITY
 #define BRIDGE_IDENTITY_NAME "PLAYSTATION(R)3 Controller"
 #else
-#define BRIDGE_IDENTITY_NAME "Wireless Controller"
+#define BRIDGE_IDENTITY_NAME "ESP32 Controller"
 #endif
 
 /* Project-wide constants for the Xbox One S -> PS3 Bluetooth bridge. */

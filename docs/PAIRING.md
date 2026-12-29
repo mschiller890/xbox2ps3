@@ -3,7 +3,7 @@
 This project has two independent Bluetooth roles running on one ESP32:
 
 - **HID host** — finds, pairs with and reads the Xbox One S controller.
-- **HID device** — emulates a PS3-compatible `Wireless Controller` (DualShock
+- **HID device** — emulates a PS3-compatible `ESP32 Controller` (DualShock
   3 identity) for the PS3.
 
 Pairing state is stored in NVS on the ESP32. The existing DualSense plugin on
@@ -134,7 +134,7 @@ registration uses the PS3 XMB Bluetooth device menu.
    missing in `sdkconfig`; see [BUILD.md](../BUILD.md) and
    [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 4. Note the ESP32 Bluetooth MAC with `ps3 info`. The emulated device name on
-   the PS3 should be **`Wireless Controller`**.
+   the PS3 should be **`ESP32 Controller`**.
 
 ### Registering the bridge on the PS3
 
@@ -143,7 +143,7 @@ registration uses the PS3 XMB Bluetooth device menu.
    **Settings → Accessory Settings → Manage Bluetooth Devices →
    Register New Device**
 
-2. Start scanning. Look for **`Wireless Controller`** with the ESP32 Bluetooth
+2. Start scanning. Look for **`ESP32 Controller`** with the ESP32 Bluetooth
    address from `ps3 info` (do not confuse it with the DualSense entry if one
    is shown).
 3. Select it. If the PS3 asks for a passkey/PIN, enter **`0000`**.

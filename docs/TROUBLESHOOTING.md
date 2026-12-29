@@ -173,7 +173,7 @@ Things to try if this occurs:
 
 ## PS3 connection issues
 
-### PS3 does not list `Wireless Controller`
+### PS3 does not list `ESP32 Controller`
 
 - Confirm the boot log shows `DIP SDP record ... create: ESP_OK`, `SDP record
   created status=0`, and `HID device stack started status=0`. Fix the SDP pad
@@ -181,7 +181,8 @@ Things to try if this occurs:
 - Confirm `ps3 info` reports the local Bluetooth MAC and the PS3 scan is in
   **Register New Device** mode. Keep the ESP32 powered; it is discoverable
   and connectable after boot.
-- Remove any old `Wireless Controller` entry for this ESP32 MAC from the PS3
+- The PS3 may retain the earlier `Wireless Controller` name in its saved entry.
+  Remove that old entry for this ESP32 MAC from the PS3
   menu and scan again. If needed, run `ps3 forget` on the ESP32 and `reboot`.
 - If the PS3 asks for a passkey, enter **`0000`**. The firmware accepts SSP
   Just Works/confirm requests and replies `0000` to legacy PIN requests.

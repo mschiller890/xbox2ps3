@@ -6,7 +6,7 @@
  * Extended SIXAXIS report descriptor.  The canonical SIXAXIS descriptor from
  * the BlueZ SDP cache was used as the base:
  *   - Input report ID 1 (48 bytes, DS3 offsets plus a generic hat in byte 5)
- *   - Output report ID 1 (48 bytes, LEDs/rumble, accepted and ignored)
+ *   - Output report ID 1 (48 bytes, rumble forwarded; LEDs accepted)
  *   - Feature reports 0x01, 0x02, 0xEE, 0xEF (expanded to 64 bytes so the
  *     PS3 can request its full 63-byte payload)
  *   - Feature reports 0xF2, 0xF4, 0xF5, 0xF7, 0xF8 (64 bytes each) which the

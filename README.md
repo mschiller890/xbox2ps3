@@ -6,10 +6,10 @@ The bridge works alongside a normal PS3 setup and doesn't change anything on the
 
 1. The PS3 boots, and a DualSense connected first takes **P1**.
 2. The ESP32 boots and connects to the Xbox One S as a Bluetooth HID host.
-3. The ESP32 connects to the PS3 as a Bluetooth HID device named **`Wireless Controller`** (VID `0x054C`, PID `0x0268`, Bluetooth gamepad Class of Device), so the PS3 assigns it as **P2**.
+3. The ESP32 connects to the PS3 as a Bluetooth HID device named **`ESP32 Controller`** (VID `0x054C`, PID `0x0268`, Bluetooth gamepad Class of Device), so the PS3 assigns it as **P2**.
 4. Xbox input reports are parsed and mapped as they arrive. When the state changes, the PS3 output is sent as soon as the previous controller traffic finishes. When the state is idle and unchanged, it is sent on a 100 ms heartbeat. Startup and the fixed-rate diagnostic modes use the configured interval instead (8 ms by default).
 
-The bridge does not need a PS3 plugin, and it does not modify, patch, or replace any files on the PS3.
+Basic bridge input does not require replacing the VSH plugin. PS-button, battery and rumble integration on the tested 4.93 CEX setup uses the matching native kernel payload from [DualSense-PS3](https://github.com/mschiller890/DualSense-PS3/blob/main/docs/ESP32_PS_BUTTON.md). The existing `ds45pad_vsh.sprx` loader remains unchanged.
 
 The firmware also includes an optional OLED status display (SSD1306 or SH1106, 128×64, I2C) and a buzzer for notifications. Both are optional and failure-isolated. See [docs/WIRING.md](docs/WIRING.md) for wiring, current limits, sounds, screens, and Kconfig options.
 
@@ -28,17 +28,18 @@ The firmware also includes an optional OLED status display (SSD1306 or SH1106, 1
 - [Battery reporting](#xbox-battery-reporting)
 - [Gameplay build](#gameplay-build)
 - [Known limitations](#known-limitations)
+- [Xbox rumble](#xbox-rumble)
 
 ## Verification status
 
 | Level | Status |
 | --- | --- |
 | Builds with ESP-IDF v5.5.7 (`idf.py build`) | **Verified.** No warnings or errors in the default build or the no-OLED, no-buzzer, and active-buzzer plus SH1106 variants. |
-| Host unit tests (protocol, mapping, state machine, events, status, screens) | **Verified.** 357 checks, 0 failures. |
+| Host unit tests (protocol, mapping, state machine, events, status, screens) | **Verified.** 329,508 main checks, 0 failures, plus rumble and sanitizer-backed regression suites. |
 | Boot on real hardware (ESP32-D0WD-V3, CP2102) | **Verified.** Clean boot. OLED found at `0x3C`, buzzer initialized on GPIO18, HID host and device, L2CAP router, and serial console all running. |
 | OLED on hardware | **Verified.** Boot screen and live text (`DISCOVERING`, `RX 0 ERR 0`) confirmed. Not every screen has been checked. |
 | Buzzer on hardware | **Verified.** The task initializes (`buzzer=ok(passive)`), but audible output has not been checked. |
-| Real Xbox One S controller | **Verified.** The controller was put in pairing mode, but Classic inquiry only found nearby TV devices. HID open and input have not been verified. |
+| Real Xbox One S controller | **Verified on the tested BLE controller.** HID input, battery reporting and physical vibration/stop have been observed. Classic-controller firmware remains separate coverage. |
 | Real PS3 | **Verified.** Registration reached "Register completed," and the HID link connects (`connected=yes`) after the L2CAP conflict fix. F4 enable, DS3 input, P2 assignment, and gameplay still need hardware confirmation. |
 
 For the full evidence, see [docs/VERIFICATION.md](docs/VERIFICATION.md). For the remaining on-hardware test steps, see [docs/HARDWARE_TEST_CHECKLIST.md](docs/HARDWARE_TEST_CHECKLIST.md).
@@ -118,7 +119,7 @@ Host tests run on your computer, with no ESP32 needed:
 
 ```sh
 ./tests/run_host_tests.sh
-# Host tests: 357 checks, 0 failures
+# Host tests: 329508 checks, 0 failures
 # RESULT: PASSED
 ```
 
@@ -139,11 +140,11 @@ Full instructions, reconnect behavior, and caveats are in [docs/PAIRING.md](docs
 
 1. Boot the PS3 and connect a DualSense first so it takes **P1**.
 2. On the XMB, go to **Settings → Accessory Settings → Manage Bluetooth Devices → Register New Device**.
-3. Select **`Wireless Controller`**. The ESP32's Bluetooth address is shown by `ps3 info` in the serial console. If a passkey is requested, enter **`0000`**.
+3. Select **`ESP32 Controller`**. The ESP32's Bluetooth address is shown by `ps3 info` in the serial console. If a passkey is requested, enter **`0000`**.
 4. The serial log should show PS3 feature `GET` and `SET` requests, followed by `PS3 enabled (F4); starting input reports`.
 5. Check that the bridge is listed as **P2** and the DualSense is still **P1**. If the numbers are reversed, disconnect both and reconnect the DualSense first.
 
-The PS3 identity is `Wireless Controller`, with Class of Device gamepad (service `1`, major `5`, minor `2`), VID `0x054C`, PID `0x0268`, version `0x0101`, and a DS3-compatible HID report descriptor. Supported feature reports are `0x01`, `0x02`, `0xEE`, `0xEF`, `0xF2`, `0xF4`, `0xF5`, `0xF7`, and `0xF8`.
+The PS3 identity is `ESP32 Controller`, with Class of Device gamepad (service `1`, major `5`, minor `2`), VID `0x054C`, PID `0x0268`, version `0x0101`, and a DS3-compatible HID report descriptor. Supported feature reports are `0x01`, `0x02`, `0xEE`, `0xEF`, `0xF2`, `0xF4`, `0xF5`, `0xF7`, and `0xF8`.
 
 Optionally, a separate PS3-side plugin can be installed. It is not required for the bridge to work.
 
@@ -170,7 +171,7 @@ Connect at **115200 8N1**, or use `idf.py monitor`. Type `help` for the full com
 
 A few notes on the logs:
 
-- At 74880 baud, the boot log may start with some unreadable bytes before `rst:`. That's normal ROM output. The firmware's own logs begin with `main: Xbox One S -> PS3 Bluetooth bridge starting`.
+- Use 115200 baud for the firmware console. Opening the CP2102 serial port can restart this board and drop its PS3 link; keep one serial connection open during a coordinated trace and confirm both controller links before testing.
 - Diagnostic logging is off by default so UART output doesn't affect input timing. Turn it on with `diag on` only while capturing reports, then turn it off again before testing latency.
 - Verbose report logs are limited to 10 per second. Every report is still counted in `status`. Connection errors, disconnects, F4 enable, and reconnects are always logged.
 
@@ -223,3 +224,20 @@ Battery values are forwarded in the DS3 report instead of always reporting full.
 The default build runs at 240 MHz with compiler performance optimization, and the periodic debug trace is off. After each PS3 HID connection, the bridge asks for a 5 ms Classic poll interval once. The `latency` command reports whether the request was accepted and how long the controller queue was busy. Whether the PS3 accepts it and how gameplay actually feels still need to be tested on hardware. Raw stick values are unchanged apart from the required width conversion.
 
 For timing measurements and tuning notes, see [docs/LATENCY.md](docs/LATENCY.md).
+
+
+## Xbox rumble
+
+Standard PS3 small/large vibration can be forwarded to the Xbox controller.
+This needs both the rumble ESP32 firmware and the matching corrected PS3
+bridge payload; the older battery-only payload does not advertise actuators.
+Use the [DualSense-PS3 bridge notes](https://github.com/mschiller890/DualSense-PS3/blob/main/docs/ESP32_PS_BUTTON.md)
+for the corrected payload build and the withdrawn candidate warning.
+
+`rumble test` queues a 300 ms local vibration, `rumble stop` stops it, and
+`status` shows received/submitted/failure counters. Output is acknowledged,
+coalesced and rate limited. On 2026-12-29, the user confirmed physical
+vibration from a PS3 gamepad tester and that the motors stop. The live trace
+showed PS3 motor requests, 50-byte bridge sends and zero Xbox write failures.
+This covers that tester/setup, not every game or reconnect/standby sequence.
+See [rumble details](docs/MAPPING.md#rumble-forwarding).

@@ -116,7 +116,8 @@ the discovered BLE address type. Real report delivery still needs testing.
    devices unless Microsoft EIR data is present, so it does not grab the PS3
    or another device with the same generic name.
 4. If you know the controller's Bluetooth address, bypass discovery with
-   `xbox connect AA:BB:CC:DD:EE:FF`.
+   `xbox connect AA:BB:CC:DD:EE:FF [classic|ble [public|random]]`. BLE firmware
+   5.15+ needs the `ble` word (and `random` if the address is random).
 5. Try `reboot` on the ESP32; Bluedroid is initialised fresh.
 
 ### Controller found/saved, but `connected=yes` and `reports=0`, or HID closes
@@ -200,7 +201,8 @@ behavior. Test setup by connecting PS3 while Xbox is off, then turn Xbox on.
 
 An open HID link now sends standard input reports at 25 Hz even before F4
 (configurable). A rising `sent` count proves submission to the local HID
-stack, not PS3 acceptance. Native DS3 initialization/P2 still requires the
+stack, not PS3 acceptance. Native DS3 initialization and player-slot
+assignment (`P#` decoded from the console's LED output report) still require the
 existing F4 path; verify generic input on the actual console separately.
 
 `enabled=yes` only happens after the PS3 sends feature report `0xF4`
@@ -251,18 +253,10 @@ existing F4 path; verify generic input on the actual console separately.
 
 ### Sticks drift or cannot reach edges
 
-Adjust the deadzone:
-
-```
-deadzone 10       # default
-deadzone 5        # tighter, more responsive near center
-deadzone 15
-save
-```
-
-Check `status` `Mapped:` values. Center is `128`; full deflection reaches
-`0`/`255`. Remember the deadzone is applied per axis and rescales the
-remaining travel.
+Stick axes are raw 16-bit-to-8-bit pass-through with no bridge deadzone,
+curve, or saturation. Check `status` `Mapped:` values: center is `128`; full
+deflection reaches `0`/`255`. If the center value is not ~128, the controller
+is sending a nonzero stick value (wear, calibration, or range/interference).
 
 ### Triggers click too early/late
 
@@ -277,24 +271,15 @@ save
 Analog pressure is always sent to PS3 bytes 18/19 (L2/R2), independent of the
 digital threshold.
 
-### Stick response feels weak outside the deadzone
-
-Compare `saturation 80` with `saturation 100` (the unchanged linear default).
-Lower saturation reaches full output sooner, trading travel resolution for
-larger output at partial deflection. It does not alter report timing and does
-not establish the cause of a game's deadzone. `save` persists the selected
-value; `reset_config` restores saturation 100 along with the other defaults.
-
-### Sticks/triggers swapped
+### Triggers swapped
 
 ```
-swap_sticks on|off
 swap_triggers on|off
 save
 ```
 
-Use `reset_config` to return to defaults (deadzone 10%, threshold 24, no
-swaps).
+Use `reset_config` to return to defaults (threshold 24, no trigger swap;
+sticks always raw).
 
 ### Some buttons are mapped to the wrong PS3 buttons
 
@@ -311,9 +296,11 @@ cause; see `[XBOX RX] len=` in the log.
 - Xbox: `reports`/`bad` (total/bad reports), `guide`/`battery` counts,
   `last_id`/`last_len`/`last_ms` last report info, `connects`/`disconnects`,
   `battery_valid/cap/charging/online`.
-- PS3: `connected` (HID link), `enabled` (F4 received), `connects`,
+- PS3: `connected` (HID link), `enabled` (F4 received), `port=P#` or
+  `port=none` (decoded from the DS3 LED output report), `connects`,
   `disconnects`, `f4` count, `sent` input reports, `feature_get/set`,
-  `output` reports.
+  `output` reports. `Adapter:` shows the dynamic `ps3=P# READY` (or
+  `READY` before assignment).
 - BT: `errors`/`last_error`, `last_xbox_close`, `last_ps3_close`, `reconnects`.
 
 With `diag on` (throttled to 10 Hz for per-report messages):

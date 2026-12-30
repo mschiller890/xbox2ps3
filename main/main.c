@@ -1,10 +1,8 @@
 #include "latency_trace.h"
-#include <string.h>
 
 #include "adapter_events.h"
 #include "adapter_status.h"
 #include "bt_glue.h"
-#include "buzzer.h"
 #include "config.h"
 #include "controller_mapping.h"
 #include "controller_state.h"
@@ -37,17 +35,12 @@ void app_main(void)
     adapter_events_init();
     adapter_status_init();
 
-    /* Start the status interfaces early so the startup splash and the first
-     * checklist updates are visible.  Peripheral failures never abort the
-     * bridge; Bluetooth runs independently of both tasks. */
+    /* Start the display early so the startup splash and the first checklist
+     * updates are visible.  Display failures never abort the bridge;
+     * Bluetooth runs independently of it. */
     esp_err_t err = display_start();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Display init failed at startup (%s); bridge continues and retries",
-                 esp_err_to_name(err));
-    }
-    err = buzzer_start();
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Buzzer init failed at startup (%s); bridge continues without sound",
                  esp_err_to_name(err));
     }
     adapter_events_post(ADAPTER_EVT_ADAPTER_STARTED, ADAPTER_SOURCE_BT, 0);

@@ -20,7 +20,7 @@ tL2C_CCB *l2cu_find_ccb_by_cid(tL2C_LCB *, uint16_t);
 static inline unsigned list_length(list_t *q) { return q->length; }
 static inline unsigned fixed_queue_length(fixed_queue_t *q) { return q->length; }
 ''')
-    source = (project / "main/ps3_tx_gate.c").read_text().replace(
+    source = (project / "main/bt/ps3/ps3_tx_gate.c").read_text().replace(
         '#include "ps3_bt.h"', 'void ps3_bt_notify_input(void);')
     (p / "gate.c").write_text(source)
     (p / "test.c").write_text('''
@@ -86,6 +86,11 @@ int main(void) {
     subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Wextra",
                     "-Werror", "-fsanitize=address,undefined", "-g",
                     "-I" + str(p), "-I" + str(project / "main"),
+                    "-I" + str(project / "main/bt/core"),
+                    "-I" + str(project / "main/bt/xbox"),
+                    "-I" + str(project / "main/bt/ps3"),
+                    "-I" + str(project / "main/diag"),
+                    "-I" + str(project / "main/system"),
                     str(p / "test.c"), str(p / "gate.c"),
                     "-o", str(p / "test")], check=True)
     subprocess.run([str(p / "test")], check=True)

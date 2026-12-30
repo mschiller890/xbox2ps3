@@ -5,7 +5,7 @@ import os
 import subprocess
 import tempfile
 project = Path(__file__).resolve().parents[1]
-source = (project / 'main/diagnostics.c').read_text()
+source = (project / 'main/diag/diagnostics.c').read_text()
 
 def function(signature):
     start = source.index(signature)
@@ -39,7 +39,7 @@ static bool bridge_get_diag_verbose(void) { return verbose; }
 /* Any attempted callback-side printf aborts this test. */
 #define printf(...) abort()
 '''
-state = source[source.index('static bool s_quiet'):source.index('static uint32_t now_ms')]
+state = source[source.index('static bool s_quiet'):source.index('static void hex_string')]
 actual = '\n'.join(function(name) for name in (
     'void diag_record_ps3_input(', 'void diag_log_ps3_feature('))
 main = r'''

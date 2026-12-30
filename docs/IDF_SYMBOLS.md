@@ -2,7 +2,7 @@
 
 `esp_hid` is a component name, not an API symbol.
 
-Token/header audit of main/*.c and main/**/*.h. Public Bluedroid API headers were checked first; non-BT APIs use their owning component headers. Existing symbols absent from headers are TODO, not newly invented APIs. Header occurrence is a declaration/enum/macro availability check, not a behavioral guarantee.
+Token/header audit of main/**/*.c and main/**/*.h. Public Bluedroid API headers were checked first; non-BT APIs use their owning component headers. Existing symbols absent from headers are TODO, not newly invented APIs. Header occurrence is a declaration/enum/macro availability check, not a behavioral guarantee.
 
 | Symbol | Status / header |
 | --- | --- |

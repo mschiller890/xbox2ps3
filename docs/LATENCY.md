@@ -25,9 +25,9 @@ The installed ESP-IDF 5.5.7 source confirms:
   for incoming channels, missing outbound PS3 connections.
 - Bluetooth stack tasks retain their existing priority above the PS3 task
   (priority 6). No priorities or system tick configuration were increased.
-- OLED and buzzer run in separate lower-priority tasks and consume separate
-  bounded event queues. Their rendering/tone waits do not hold the controller
-  state mutex. Normal input never posts a buzzer event.
+- The OLED runs in a separate lower-priority task and consumes its own
+  bounded event queue. Its rendering waits do not hold the controller
+  state mutex. Normal input never posts display events.
 - Automatic Xbox discovery already stops during a working connection. The
   manual `xbox scan` command previously closed the pad and restarted scanning;
   it now ignores that request while connected/connecting. Disconnected-peer
@@ -92,8 +92,10 @@ subsequent handoff may therefore belong to a submission before the reset.
    baseline feeding behavior, not an exact reproduction of the original
    firmware's scheduling or edge handling. The boot default remains 40 ms
    until actual gameplay establishes a safe faster setting.
-6. The OLED system screen shows input/output intervals, RX-to-submit latency
-   and drops. The system page refreshes at most about 4 Hz in its own task.
+6. The OLED system screen shows average input/output intervals (`I/O in/out`,
+   ms) and RX-to-submit processing latency (`PROC`); drop counters remain in
+   `latency`/`status`. The system page refreshes at most about 4 Hz in its own
+   task.
 
 No existing PS3 plugin, DS3 identity/descriptor, mapping, feature-report logic,
 Bluetooth keys or NVS layout was changed. Existing Xbox battery handling is
@@ -123,9 +125,10 @@ python3 tools/latency_probe.py --ps3 <saved-PS3-MAC> --output artifacts/latency-
 
 Opening/closing this USB UART can reset the board. Do not restart or re-pair
 mid-window. Compare counters as well as averages: growing pending/edge backlog,
-failed sends, dropped edges or disconnects disqualify a rate. Confirm P2 and
-all controls on the PS3; the firmware's existing F4-based P2 indicator cannot
-by itself confirm generic HID player assignment. End-to-end latency still
+failed sends, dropped edges or disconnects disqualify a rate. Confirm the
+assigned player slot on the PS3 (shown as `P#` once the console's DS3 LED
+output report has been decoded) and all controls; the F4/ready flag alone
+cannot confirm generic HID player assignment. End-to-end latency still
 requires observing the PS3 response, ideally by a high-frame-rate recording.
 
 ## Verification evidence
@@ -228,7 +231,7 @@ remain bounded 40 ms output / the original 30 ms Xbox BLE interval.
 
 This work has not independently measured an original 400 ms PS3 response or a
 new end-to-end response. The user's latest feedback was that it seemed better;
-complete physical input coverage, final P2 confirmation after the latest flash,
+complete physical input coverage, final player-slot confirmation after the latest flash,
 and PS3 response timing remain pending. No claim of eliminating 400 ms or
 matching native Bluetooth-controller latency is made.
 
@@ -249,7 +252,7 @@ The following targeted changes were implemented:
   or console printing, even when sampled report diagnostics are enabled.
 - Bluedroid/controller keep their SDK priorities and core 0 affinity. The PS3
   task is pinned to core 1 at priority 6, and the Xbox task is pinned to core 1
-  at priority 4; OLED/console/buzzer use the same core at lower priorities.
+  at priority 4; OLED/console use the same core at lower priorities.
   No Bluetooth task priority is overridden. A single-core build falls back to
   core 0.
 - Parsing/mapping publishes state under the existing short mutex, releases it,

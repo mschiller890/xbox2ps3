@@ -189,7 +189,7 @@ unverified pending the user's physical input test.
   31% of the factory partition free. Incremental verification build passed.
 - Flashed all standard images; hashes verified. Post-flash live log
   `/tmp/esp32-xbox-dual-live.log` confirms dual-mode Bluetooth, GATTC scan
-  parameters status 0, both Classic HID roles, OLED and buzzer startup.
+  parameters status 0, both Classic HID roles, OLED startup.
   Observed a completed BLE scan followed by Classic inquiry.
 - Actual Xbox discovery, pairing, notification subscription, input parsing
   and reconnect on hardware are **pending** a controller pairing attempt.
@@ -274,7 +274,7 @@ below. The older sections describe earlier development runs.
   the 809,760-byte application, bootloader, and partition table, verified
   their hashes, then reset the board. The NVS partition was not erased.
 - Post-flash serial capture (`/tmp/esp32-postflash.log`) confirms OLED at
-  0x3C, passive buzzer, Bluetooth, both HID roles, and the L2CAP proxy
+  0x3C, Bluetooth, both HID roles, and the L2CAP proxy
   registrations started. The application reports `Bridge ready`.
   The saved PS3 address remains present but unregistered; Xbox inquiry runs.
   No Xbox or PS3 connection was observed during this 12-second capture.

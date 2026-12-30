@@ -1,6 +1,5 @@
 #include "display.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "adapter_events.h"
@@ -10,9 +9,9 @@
 #include "display_gfx.h"
 #include "display_screens.h"
 #include "sdkconfig.h"
+#include "time_util.h"
 
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -49,11 +48,6 @@ const char *display_screen_name(display_screen_t screen)
 
 static volatile int s_req_screen = -1;
 static TaskHandle_t s_task;
-
-static uint32_t now_ms(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000ULL);
-}
 
 static bool connection_busy(const adapter_status_t *st)
 {
@@ -337,7 +331,7 @@ static void update_phase_and_rotation(uint32_t now, const adapter_status_t *st)
 #ifdef CONFIG_BRIDGE_SCREEN_ROTATE_MS
                 uint32_t interval = CONFIG_BRIDGE_SCREEN_ROTATE_MS;
 #else
-                uint32_t interval = 5000u;
+                uint32_t interval = 8000u;
 #endif
                 if (interval < 1000u) interval = 1000u;
                 if ((now - s_last_rotate_ms) >= interval) {
@@ -373,7 +367,11 @@ static void render_current(uint32_t now, const adapter_status_t *st,
     case PHASE_RUNNING:
     default:
         if (s_has_notify) {
-            display_render_notification(&s_canvas, &s_notify, now - s_notify_start_ms);
+            display_notification_spec_t spec = s_notify;
+            if (spec.port_title) {
+                spec.port = st->ps3_port;
+            }
+            display_render_notification(&s_canvas, &spec, now - s_notify_start_ms);
             break;
         }
         switch (s_screen) {

@@ -26,6 +26,8 @@ typedef struct {
     const char *line2;        /* optional second small line */
     display_notify_icon_t icon;
     bool dots_anim;
+    bool port_title;          /* compose "<P#> READY!" from live port */
+    uint8_t port;             /* assigned port 1..7, 0 = unknown */
     uint32_t duration_ms;     /* 0 = use configured default */
     adapter_event_priority_t priority;
 } display_notification_spec_t;

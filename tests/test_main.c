@@ -830,6 +830,25 @@ int main(void)
     CHECK_EQ(ps3_setup_action(true, false, 60000, 5000), PS3_SETUP_WAIT);
     CHECK_EQ(ps3_setup_action(true, true, 60000, 5000), PS3_SETUP_WAIT);
     CHECK_EQ(ps3_setup_action(false, true, 60000, 0), PS3_SETUP_WAIT);
+    /* Classic ACL peer selection: accept target always, accept new only
+     * without a stored target, replace only an unregistered idle target,
+     * and reject foreign hosts during manual/busy/registered states. */
+    CHECK_EQ(ps3_peer_action(false, false, false, false, false), PS3_PEER_ACCEPT_NEW);
+    CHECK_EQ(ps3_peer_action(false, false, true, true, true), PS3_PEER_ACCEPT_NEW);
+    CHECK_EQ(ps3_peer_action(true, true, false, false, false), PS3_PEER_ACCEPT_TARGET);
+    CHECK_EQ(ps3_peer_action(true, true, false, true, true), PS3_PEER_ACCEPT_TARGET);
+    CHECK_EQ(ps3_peer_action(true, true, true, false, false), PS3_PEER_ACCEPT_TARGET);
+    CHECK_EQ(ps3_peer_action(true, false, false, false, false), PS3_PEER_REPLACE_TARGET);
+    CHECK_EQ(ps3_peer_action(true, false, true, false, false), PS3_PEER_REJECT);
+    CHECK_EQ(ps3_peer_action(true, false, false, true, false), PS3_PEER_REJECT);
+    CHECK_EQ(ps3_peer_action(true, false, false, false, true), PS3_PEER_REJECT);
+    CHECK_EQ(ps3_peer_action(true, false, true, true, true), PS3_PEER_REJECT);
+    /* Setup timeout boundary and shared-radio BLE coexistence policy. */
+    CHECK(!ps3_timeout_expired(0, 0));
+    CHECK(!ps3_timeout_expired(0, 1));
+    CHECK(!ps3_timeout_expired(11999, 12000));
+    CHECK(ps3_timeout_expired(12000, 12000));
+    CHECK(ps3_timeout_expired(20000, 20000));
     test_report_pacing();
     test_input_mailbox();
     test_xbox_parse();

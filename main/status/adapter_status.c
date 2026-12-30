@@ -4,7 +4,8 @@
 #include <string.h>
 
 #include "adapter_events.h"
-#include "esp_timer.h"
+#include "ps3_port.h"
+#include "time_util.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -13,11 +14,6 @@ static adapter_status_t s_status;
 static bool s_xbox_error_streak;
 static bool s_ps3_error_streak;
 static bool s_bt_error_streak;
-
-static uint32_t now_ms(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000ULL);
-}
 
 static void lock(void)
 {
@@ -62,23 +58,6 @@ void adapter_status_init(void)
     s_status.oled_enabled = false;
     s_status.oled_state = ADAPTER_PERIPH_DISABLED;
 #endif
-#ifdef CONFIG_BRIDGE_BUZZER_ENABLED
-    s_status.buzzer_enabled = true;
-    s_status.buzzer_state = ADAPTER_PERIPH_INITIALIZING;
-#else
-    s_status.buzzer_enabled = false;
-    s_status.buzzer_state = ADAPTER_PERIPH_DISABLED;
-#endif
-#ifdef CONFIG_BRIDGE_BUZZER_TYPE_ACTIVE
-    s_status.buzzer_passive = false;
-#else
-    s_status.buzzer_passive = true;
-#endif
-#ifdef CONFIG_BRIDGE_BUZZER_SOUNDS_ENABLED
-    s_status.sounds_enabled = true;
-#else
-    s_status.sounds_enabled = false;
-#endif
 #ifdef CONFIG_BRIDGE_SCREEN_ROTATE
     s_status.auto_rotate = true;
 #else
@@ -114,22 +93,6 @@ void adapter_status_set_oled(adapter_periph_state_t state)
 {
     lock();
     s_status.oled_state = state;
-    unlock();
-}
-
-void adapter_status_set_buzzer(adapter_periph_state_t state, bool passive, bool enabled)
-{
-    lock();
-    s_status.buzzer_state = state;
-    s_status.buzzer_enabled = enabled;
-    s_status.buzzer_passive = passive;
-    unlock();
-}
-
-void adapter_status_set_sounds_enabled(bool enabled)
-{
-    lock();
-    s_status.sounds_enabled = enabled;
     unlock();
 }
 
@@ -173,6 +136,7 @@ void adapter_status_on_bt_failed(int code)
     s_status.ps3_connected = false;
     s_status.ds3_enabled = false;
     s_status.p2_ready = false;
+    s_status.ps3_port = PS3_PORT_UNKNOWN;
     s_status.last_error_code = code;
     s_status.last_error_source = ADAPTER_SOURCE_BT;
     s_status.error_count++;
@@ -521,6 +485,7 @@ void adapter_status_on_ps3_disconnected(int reason)
     s_status.ps3_connected = false;
     s_status.ds3_enabled = false;
     s_status.p2_ready = false;
+    s_status.ps3_port = PS3_PORT_UNKNOWN;
     if (was) {
         s_status.ps3_state = ADAPTER_PS3_STATE_DISCONNECTED;
         s_status.ps3_disconnects++;
@@ -543,6 +508,7 @@ void adapter_status_on_ps3_failed(int code, bool pairing_failed)
     s_status.ps3_connected = false;
     s_status.ds3_enabled = false;
     s_status.p2_ready = false;
+    s_status.ps3_port = PS3_PORT_UNKNOWN;
     s_status.last_error_code = code;
     s_status.last_error_source = ADAPTER_SOURCE_PS3;
     s_status.error_count++;
@@ -587,6 +553,23 @@ void adapter_status_on_p2_ready(void)
     if (post) {
         adapter_events_post(ADAPTER_EVT_P2_READY, ADAPTER_SOURCE_PS3, 0);
     }
+}
+
+void adapter_status_on_ps3_port(uint8_t port)
+{
+    if (!ps3_port_is_valid(port)) {
+        return;
+    }
+    lock();
+    s_status.ps3_port = port;
+    unlock();
+}
+
+void adapter_status_reset_ps3_port(void)
+{
+    lock();
+    s_status.ps3_port = PS3_PORT_UNKNOWN;
+    unlock();
 }
 
 void adapter_status_note_error(adapter_source_t source, int code, bool pairing_failed)
@@ -650,10 +633,21 @@ const char *adapter_ps3_state_label(adapter_ps3_state_t state)
     case ADAPTER_PS3_STATE_CONNECTING: return "CONNECTING";
     case ADAPTER_PS3_STATE_CONNECTED: return "CONNECTED";
     case ADAPTER_PS3_STATE_DS3_INITIALIZING: return "DS3 INIT";
-    case ADAPTER_PS3_STATE_P2_READY: return "P2 READY";
+    case ADAPTER_PS3_STATE_P2_READY: return "READY";
     case ADAPTER_PS3_STATE_DISCONNECTED: return "DISCONNECTED";
     case ADAPTER_PS3_STATE_FAILED: return "CONN FAILED";
     default: return "UNKNOWN";
+    }
+}
+
+void adapter_ps3_state_text(adapter_ps3_state_t state, uint8_t port,
+                            char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    if (state == ADAPTER_PS3_STATE_P2_READY && ps3_port_is_valid(port)) {
+        snprintf(out, cap, "%s READY", ps3_port_label(port));
+    } else {
+        snprintf(out, cap, "%s", adapter_ps3_state_label(state));
     }
 }
 

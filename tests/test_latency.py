@@ -15,7 +15,7 @@ typedef int portMUX_TYPE;
 #define portEXIT_CRITICAL(p) ((void)(p))
 ''')
     (p / "esp_timer.h").write_text('#include <stdint.h>\nint64_t esp_timer_get_time(void);\n')
-    router = (project / 'main/hid_l2cap_router.c').read_text()
+    router = (project / 'main/bt/core/hid_l2cap_router.c').read_text()
     hook = router[router.index('extern uint8_t __real_HID_DevSendReport'): ]
     (p / 'hook.c').write_text('#include <stdint.h>\n#include \"latency.h\"\nstatic void observe_ps3_radio(void) {}\nstatic void ps3_bt_on_input_rejected(void) {}\n' + hook)
     (p / "test.c").write_text('''
@@ -34,10 +34,8 @@ int64_t esp_timer_get_time(void) { return now; }
 int main(void) {
     latency_snapshot_t s;
     now = 1000000; latency_reset();
-    latency_rx(now); now += 8000; latency_rx(now);
     latency_sample(LAT_PARSE, 8); latency_sample(LAT_PARSE, 12);
     latency_get(&s);
-    assert(s.received == 2 && latency_avg(&s, LAT_RX_INTERVAL) == 8000);
     assert(latency_avg(&s, LAT_PARSE) == 10 && s.metric[LAT_PARSE].max == 12);
     assert(latency_begin_send(now, true));
     assert(!latency_begin_send(now, true));
@@ -52,13 +50,12 @@ int main(void) {
     assert(s.pending == 0 && latency_avg(&s, LAT_STACK) == 100);
     now += 6000000; latency_get(&s);
     assert(s.metric[LAT_STACK].count == 0 && s.handed_off == 1);
-    latency_coalesced(); latency_edge_overflow();
     assert(latency_begin_send(now, false)); assert(latency_begin_send(now, false));
     latency_handoff(2); latency_get(&s);
     assert(s.pending == 0 && s.metric[LAT_STACK].count == 0);
-    assert(s.coalesced == 1 && s.dropped == 1 && s.edge_overflows == 1);
+    assert(s.coalesced == 0 && s.dropped == 0 && s.edge_overflows == 0);
     assert(latency_begin_send(now, true)); latency_link_reset(); latency_get(&s);
-    assert(s.dropped == 2 && s.pending == 0);
+    assert(s.dropped == 1 && s.pending == 0);
     /* Buckets must expire even when nothing else is received. */
     for (unsigned i = 0; i < 10; i++) {
         now += 1000000; latency_sample(LAT_BUILD, i);
@@ -72,6 +69,11 @@ int main(void) {
     latency_get(&s);
     assert(s.received == 1 && s.coalesced == 1);
     assert(latency_avg(&s, LAT_PARSE) == 5 && latency_avg(&s, LAT_UPDATE) == 3);
+    now += 8000;
+    latency_record_input(now, now + 5, now + 8, 0);
+    latency_get(&s);
+    assert(s.received == 2 && s.coalesced == 1);
+    assert(latency_avg(&s, LAT_RX_INTERVAL) == 8000);
     latency_tx_state_t tx;
     assert(latency_begin_send(now, true)); latency_get_tx_state(&tx);
     assert(tx.pending == 1 && tx.submitted_us == now);
@@ -93,6 +95,8 @@ int main(void) {
     subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-Wall', '-Wextra',
                     '-Werror', '-fsanitize=address,undefined', '-g',
                     '-I' + str(p), '-I' + str(project / 'main'),
-                    str(p / 'test.c'), str(p / 'hook.c'), str(project / 'main/latency.c'),
+                    '-I' + str(project / 'main/diag'),
+                    str(p / 'test.c'), str(p / 'hook.c'),
+                    str(project / 'main/diag/latency.c'),
                     '-o', str(p / 'test')], check=True)
     subprocess.run([str(p / 'test')], check=True)

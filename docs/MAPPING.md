@@ -74,7 +74,7 @@ swaps both analog pressure and digital buttons.
 
 ## Xbox Bluetooth report layouts
 
-`main/xbox_hid_parse.c` receives the payload **after** the report ID (ESP-IDF
+`main/input/xbox_hid_parse.c` receives the payload **after** the report ID (ESP-IDF
 `esp_hidh` strips the report ID and provides it separately).
 
 ### Report ID `1` — input state
@@ -130,9 +130,10 @@ path. Only one-byte values in `0..100` are accepted. Battery notification
 subscription failures are optional and do not prevent HID input subscriptions.
 Read-only battery services still supply the initial value.
 
-The OLED dashboard shows `BAT: 57%` for BLE data, `BAT: EST 70%` for coarse HID
-data and `BAT: UNKNOWN` before any valid report. The input-screen icon shows
-proportional fill, or a question mark while unknown. `status` reports the value,
+The OLED dashboard shows `BAT 57%` for BLE data, `BAT EST 70%` for coarse HID
+data, `BAT UNKNOWN` before any valid report, and appends ` USB` when charging
+is known. The input-screen icon shows proportional fill, or a question mark
+while unknown. `status` reports the value,
 source and whether the USB/charging indication is known. A BLE percentage alone
 does not establish charging state. Disconnect clears stale battery data.
 

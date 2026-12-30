@@ -19,7 +19,7 @@ def function(source, signature):
 
 
 ble = (project / "components/esp_hid/ble_hidh.c").read_text()
-state = (project / "main/controller_state.c").read_text()
+state = (project / "main/input/controller_state.c").read_text()
 prefix = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -153,8 +153,15 @@ with tempfile.TemporaryDirectory(prefix="battery-test-") as temp:
     (p / "test.c").write_text(prefix + actual + test)
     subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Wextra",
                     "-Werror", "-fsanitize=address,undefined", "-g",
-                    "-I" + str(project / "main"), str(p / "test.c"),
-                    str(project / "main/xbox_hid_parse.c"),
-                    str(project / "main/controller_mapping.c"),
+                    "-I" + str(project / "main"),
+                    "-I" + str(project / "main/input"),
+                    "-I" + str(project / "main/bt/core"),
+                    "-I" + str(project / "main/bt/xbox"),
+                    "-I" + str(project / "main/bt/ps3"),
+                    "-I" + str(project / "main/diag"),
+                    "-I" + str(project / "main/system"),
+                    str(p / "test.c"),
+                    str(project / "main/input/xbox_hid_parse.c"),
+                    str(project / "main/input/controller_mapping.c"),
                     "-o", str(p / "test")], check=True)
     subprocess.run([str(p / "test")], check=True)

@@ -4,48 +4,95 @@
 #include <string.h>
 
 #include "config.h"
+#include "ps3_port.h"
 #include "sdkconfig.h"
 
 #include "esp_chip_info.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 
+/* ---------- layout constants ---------- */
+
+#define HEADER_H        10
+#define LEFT_X          3
+#define RIGHT_X         (DISPLAY_WIDTH - 3)   /* right-aligned text ends at x=124 */
+#define FOOTER_Y        53
+#define FOOTER_H        11
+
 /* ---------- shared drawing helpers ---------- */
+
+static void draw_header_bar(display_canvas_t *c, const char *title)
+{
+    gfx_fill_rect(c, 0, 0, DISPLAY_WIDTH, HEADER_H, true);
+    gfx_draw_text(c, LEFT_X, 2, title, 1, false);
+}
 
 static void draw_header(display_canvas_t *c, const char *title, uint8_t page)
 {
-    gfx_fill_rect(c, 0, 0, DISPLAY_WIDTH, 11, true);
-    gfx_draw_text(c, 2, 2, title, 1, false);
+    draw_header_bar(c, title);
+    char idx[8];
+    snprintf(idx, sizeof(idx), "%u/%u",
+             (unsigned)(page + 1u), (unsigned)DISPLAY_SCREEN_COUNT);
+    gfx_draw_text_right(c, RIGHT_X, 2, idx, 1, false);
+}
 
-    /* Four page dots, active one solid. */
-    for (int i = 0; i < DISPLAY_SCREEN_COUNT; i++) {
-        int x = 111 + i * 4;
-        if (i == (int)page) {
-            gfx_fill_rect(c, x, 4, 3, 3, false);
-        } else {
-            gfx_rect(c, x, 4, 3, 3, false);
-        }
+static void draw_badge(display_canvas_t *c, int x, int y, bool good, bool error)
+{
+    if (good) {
+        gfx_fill_rect(c, x, y, 7, 7, true);
+        gfx_line(c, x + 1, y + 4, x + 3, y + 6, false);
+        gfx_line(c, x + 3, y + 6, x + 6, y + 2, false);
+    } else if (error) {
+        gfx_fill_rect(c, x, y, 7, 7, true);
+        gfx_line(c, x + 1, y + 1, x + 5, y + 5, false);
+        gfx_line(c, x + 5, y + 1, x + 1, y + 5, false);
+    } else {
+        gfx_rect(c, x, y, 7, 7, true);
+        gfx_fill_rect(c, x + 3, y + 3, 1, 1, true);
     }
 }
 
-static void draw_tag(display_canvas_t *c, int x, int y, const char *text)
+static void draw_state_row(display_canvas_t *c, int y, const char *label,
+                           const char *state, bool good, bool error)
 {
-    int w = gfx_text_width(text, 1) + 4;
-    gfx_fill_rect(c, x, y, w, 9, true);
-    gfx_draw_text(c, x + 2, y + 1, text, 1, false);
+    draw_badge(c, LEFT_X, y, good, error);
+    gfx_draw_text(c, LEFT_X + 11, y, label, 1, true);
+    gfx_draw_text_right(c, RIGHT_X, y, state, 1, true);
+}
+
+static void draw_field_pair(display_canvas_t *c, int y,
+                            const char *left, const char *right)
+{
+    gfx_draw_text(c, LEFT_X, y, left, 1, true);
+    gfx_draw_text_right(c, RIGHT_X, y, right, 1, true);
 }
 
 static void draw_button(display_canvas_t *c, int x, int y, int w, int h,
                         const char *label, bool active)
 {
+    int tw = gfx_text_width(label, 1);
+    int tx = x + (w - tw) / 2;
+    int ty = y + (h - 7) / 2;
     if (active) {
         gfx_fill_rect(c, x, y, w, h, true);
-        int tw = gfx_text_width(label, 1);
-        gfx_draw_text(c, x + (w - tw) / 2, y + (h - 7) / 2, label, 1, false);
+        gfx_draw_text(c, tx, ty, label, 1, false);
     } else {
         gfx_rect(c, x, y, w, h, true);
-        int tw = gfx_text_width(label, 1);
-        gfx_draw_text(c, x + (w - tw) / 2, y + (h - 7) / 2, label, 1, true);
+        gfx_draw_text(c, tx, ty, label, 1, true);
+    }
+}
+
+/* Text-only pill: plain label when idle, inverted highlight when pressed.
+ * Keeps the secondary-button row uncluttered. */
+static void draw_pill(display_canvas_t *c, int x, int y,
+                      const char *label, bool active)
+{
+    int tw = gfx_text_width(label, 1);
+    if (active) {
+        gfx_fill_rect(c, x - 2, y - 1, tw + 4, 9, true);
+        gfx_draw_text(c, x, y, label, 1, false);
+    } else {
+        gfx_draw_text(c, x, y, label, 1, true);
     }
 }
 
@@ -67,32 +114,30 @@ static void draw_stick(display_canvas_t *c, int x, int y, int size,
     gfx_rect(c, x, y, size, size, true);
     int cx = x + size / 2;
     int cy = y + size / 2;
-    /* Subtle crosshair */
-    for (int i = 2; i < size - 1; i += 2) {
-        if (i != size / 2) {
-            gfx_pixel(c, x + i, cy, true);
-            gfx_pixel(c, cx, y + i, true);
-        }
-    }
+    gfx_hline(c, cx - 2, cy, 5, true);
+    gfx_vline(c, cx, cy - 2, 5, true);
     if (!valid) return;
-    int px = x + 1 + (int)(((uint32_t)lx * (uint32_t)(size - 3)) / 65535u);
-    int py = y + 1 + (int)(((uint32_t)ly * (uint32_t)(size - 3)) / 65535u);
-    if (px < x + 1) px = x + 1;
-    if (px > x + size - 2) px = x + size - 2;
-    if (py < y + 1) py = y + 1;
-    if (py > y + size - 2) py = y + size - 2;
+    int span = size - 5;
+    int px = x + 2 + (int)(((uint32_t)lx * (uint32_t)span) / 65535u);
+    int py = y + 2 + (int)(((uint32_t)ly * (uint32_t)span) / 65535u);
+    if (px < x + 2) px = x + 2;
+    if (px > x + size - 3) px = x + size - 3;
+    if (py < y + 2) py = y + 2;
+    if (py > y + size - 3) py = y + size - 3;
     gfx_fill_rect(c, px - 1, py - 1, 3, 3, true);
 }
 
-static void draw_dpad(display_canvas_t *c, int x, int y, uint32_t buttons)
+static void draw_dpad(display_canvas_t *c, int x, int y, int size, uint32_t buttons)
 {
-    /* 20 x 20 box with a cross-shaped d-pad. */
-    gfx_rect(c, x, y, 20, 20, true);
+    gfx_rect(c, x, y, size, size, true);
+    const int arm = 6;
+    const int mid = (size - arm) / 2;
+    const int far = size - 2 - arm;
     const struct { int rx, ry, rw, rh; uint32_t bit; } arms[4] = {
-        { x + 7,  y + 2,  6, 5, CTRL_BTN_DPAD_UP },
-        { x + 13, y + 7,  5, 6, CTRL_BTN_DPAD_RIGHT },
-        { x + 7,  y + 13, 6, 5, CTRL_BTN_DPAD_DOWN },
-        { x + 2,  y + 7,  5, 6, CTRL_BTN_DPAD_LEFT },
+        { x + mid, y + 2,    arm, arm, CTRL_BTN_DPAD_UP },
+        { x + far, y + mid,  arm, arm, CTRL_BTN_DPAD_RIGHT },
+        { x + mid, y + far,  arm, arm, CTRL_BTN_DPAD_DOWN },
+        { x + 2,   y + mid,  arm, arm, CTRL_BTN_DPAD_LEFT },
     };
     for (int i = 0; i < 4; i++) {
         bool on = (buttons & arms[i].bit) != 0;
@@ -102,7 +147,7 @@ static void draw_dpad(display_canvas_t *c, int x, int y, uint32_t buttons)
             gfx_rect(c, arms[i].rx, arms[i].ry, arms[i].rw, arms[i].rh, true);
         }
     }
-    gfx_fill_rect(c, x + 9, y + 9, 3, 3, true);
+    gfx_fill_rect(c, x + mid, y + mid, arm, arm, true);
 }
 
 static void draw_battery(display_canvas_t *c, int x, int y,
@@ -117,6 +162,32 @@ static void draw_battery(display_canvas_t *c, int x, int y,
     int fill = ((int)raw->battery_percent * 16 + 50) / 100;
     if (fill > 16) fill = 16;
     if (fill > 0) gfx_fill_rect(c, x + 2, y + 2, fill, 5, true);
+}
+
+static void format_count(uint32_t value, char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    /* Keep counters to at most 5 characters so both RX and ERR always fit. */
+    if (value < 100000u) {
+        snprintf(out, cap, "%lu", (unsigned long)value);
+    } else if (value < 10000000u) {
+        snprintf(out, cap, "%luK", (unsigned long)(value / 1000u));
+    } else {
+        snprintf(out, cap, "%luM", (unsigned long)(value / 1000000u));
+    }
+}
+
+static void format_proc_us(uint32_t us, char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    if (us < 1000u) {
+        snprintf(out, cap, "%luus", (unsigned long)us);
+    } else if (us < 10000u) {
+        snprintf(out, cap, "%lu.%lums", (unsigned long)(us / 1000u),
+                 (unsigned long)((us % 1000u) / 100u));
+    } else {
+        snprintf(out, cap, "%lums", (unsigned long)((us + 500u) / 1000u));
+    }
 }
 
 /* ---------- notification mapping ---------- */
@@ -136,8 +207,8 @@ bool display_screens_notification_spec(const adapter_event_t *ev,
         return true;
 
     case ADAPTER_EVT_XBOX_AUTHENTICATING:
-        out->title = "AUTHENTICATING";
-        out->line1 = "XBOX CONTROLLER";
+        out->title = "XBOX AUTH";
+        out->line1 = "AUTHENTICATING";
         out->dots_anim = true;
         return true;
 
@@ -186,7 +257,10 @@ bool display_screens_notification_spec(const adapter_event_t *ev,
         return true;
 
     case ADAPTER_EVT_P2_READY:
-        out->title = "P2 READY!";
+        /* Title is filled with the live assigned port at render time:
+         * "P3 READY!" when known, "PS3 READY!" before the LED report. */
+        out->title = "PS3 READY!";
+        out->port_title = true;
         out->line1 = "CONTROLLER ACTIVE";
         out->icon = NOTIFY_ICON_CONTROLLER;
         out->duration_ms = 2400;
@@ -223,31 +297,73 @@ bool display_screens_notification_spec(const adapter_event_t *ev,
     }
 }
 
-static void draw_notification_title(display_canvas_t *c, const char *title,
-                                    int y_one, int y_two)
+/* ---------- notification rendering ---------- */
+
+typedef struct {
+    char line[2][24];
+    uint8_t count;
+    uint8_t scale;
+} title_layout_t;
+
+static void layout_title(const char *title, title_layout_t *out)
 {
-    int full_w = gfx_text_width(title, 2);
-    if (full_w <= DISPLAY_WIDTH - 6) {
-        gfx_draw_text_centered(c, y_one, title, 2, true);
+    memset(out, 0, sizeof(*out));
+    if (!title) title = "";
+    const int max_w = DISPLAY_WIDTH - 10; /* 5 px margin each side */
+
+    if (gfx_text_width(title, 2) <= max_w) {
+        out->scale = 2;
+        out->count = 1;
+        snprintf(out->line[0], sizeof(out->line[0]), "%s", title);
         return;
     }
 
-    /* Wrap at a space; our notification titles are at most two words. */
     const char *space = strrchr(title, ' ');
     if (space && space != title && space[1] != '\0') {
-        char line1[24] = {0};
+        char first[24], second[24];
         size_t n1 = (size_t)(space - title);
-        if (n1 >= sizeof(line1)) n1 = sizeof(line1) - 1;
-        memcpy(line1, title, n1);
-        line1[n1] = '\0';
-        if (gfx_text_width(line1, 2) <= DISPLAY_WIDTH - 6 &&
-            gfx_text_width(space + 1, 2) <= DISPLAY_WIDTH - 6) {
-            gfx_draw_text_centered(c, y_two, line1, 2, true);
-            gfx_draw_text_centered(c, y_two + 14, space + 1, 2, true);
+        if (n1 >= sizeof(first)) n1 = sizeof(first) - 1;
+        memcpy(first, title, n1);
+        first[n1] = '\0';
+        snprintf(second, sizeof(second), "%s", space + 1);
+        if (gfx_text_width(first, 2) <= max_w &&
+            gfx_text_width(second, 2) <= max_w) {
+            out->scale = 2;
+            out->count = 2;
+            snprintf(out->line[0], sizeof(out->line[0]), "%s", first);
+            snprintf(out->line[1], sizeof(out->line[1]), "%s", second);
             return;
         }
     }
-    gfx_draw_text_centered(c, y_one, title, 2, true);
+
+    /* Fallback: a single long word is drawn at scale 1 (or safely clipped
+     * to the screen width) instead of overflowing off both edges. */
+    out->scale = 1;
+    out->count = 1;
+    snprintf(out->line[0], sizeof(out->line[0]), "%.20s", title);
+}
+
+static void draw_title_layout(display_canvas_t *c, const title_layout_t *lay,
+                              int top_y)
+{
+    int y = top_y;
+    for (int i = 0; i < lay->count; i++) {
+        gfx_draw_text_centered(c, y, lay->line[i], lay->scale, true);
+        y += (lay->scale == 2) ? 16 : 9;
+    }
+}
+
+static void draw_notification_icon(display_canvas_t *c,
+                                   display_notify_icon_t icon,
+                                   int cx, int cy)
+{
+    if (icon == NOTIFY_ICON_CHECK) {
+        gfx_icon_check(c, cx, cy, true);
+    } else if (icon == NOTIFY_ICON_WARNING) {
+        gfx_icon_warning(c, cx, cy, true);
+    } else if (icon == NOTIFY_ICON_CONTROLLER) {
+        gfx_icon_controller(c, cx, cy, true);
+    }
 }
 
 void display_render_notification(display_canvas_t *c,
@@ -257,38 +373,53 @@ void display_render_notification(display_canvas_t *c,
     if (!c || !spec) return;
     gfx_clear(c);
 
-    bool two_line_title = gfx_text_width(spec->title, 2) > DISPLAY_WIDTH - 6;
-    bool has_line2 = spec->line2 && spec->line2[0];
+    char title_buf[24];
+    const char *title = spec->title ? spec->title : "";
+    if (spec->port_title) {
+        snprintf(title_buf, sizeof(title_buf), "%s READY!",
+                 ps3_port_label(spec->port));
+        title = title_buf;
+    }
 
-    if (has_line2) {
-        draw_notification_title(c, spec->title, 12, 6);
-        gfx_draw_text_centered(c, 43, spec->line1, 1, true);
-        gfx_draw_text_centered(c, 53, spec->line2, 1, true);
+    title_layout_t lay;
+    layout_title(title, &lay);
+
+    const char *line1 = (spec->line1 && spec->line1[0]) ? spec->line1 : NULL;
+    const char *line2 = (spec->line2 && spec->line2[0]) ? spec->line2 : NULL;
+    bool has_icon = spec->icon != NOTIFY_ICON_NONE;
+
+    if (line2) {
+        if (lay.count == 2) {
+            draw_title_layout(c, &lay, 3);
+            if (line1) gfx_draw_text_centered(c, 38, line1, 1, true);
+            gfx_draw_text_centered(c, 49, line2, 1, true);
+        } else if (lay.scale == 2) {
+            draw_title_layout(c, &lay, 8);
+            if (line1) gfx_draw_text_centered(c, 32, line1, 1, true);
+            gfx_draw_text_centered(c, 44, line2, 1, true);
+        } else {
+            draw_title_layout(c, &lay, 8);
+            if (line1) gfx_draw_text_centered(c, 26, line1, 1, true);
+            gfx_draw_text_centered(c, 38, line2, 1, true);
+        }
         return;
     }
 
-    if (two_line_title) {
-        draw_notification_title(c, spec->title, 6, 6);
-        if (spec->icon != NOTIFY_ICON_NONE) {
-            int cy = 44;
-            if (spec->icon == NOTIFY_ICON_CHECK) gfx_icon_check(c, 64, cy, true);
-            else if (spec->icon == NOTIFY_ICON_WARNING) gfx_icon_warning(c, 64, cy, true);
-            else if (spec->icon == NOTIFY_ICON_CONTROLLER) gfx_icon_controller(c, 64, cy, true);
-        } else if (spec->dots_anim) {
-            gfx_anim_dots(c, 64, 44, elapsed_ms / 120, true);
-        }
-        gfx_draw_text_centered(c, 54, spec->line1, 1, true);
+    if (lay.count == 2) {
+        draw_title_layout(c, &lay, 2);
+        if (has_icon) draw_notification_icon(c, spec->icon, 64, 42);
+        else if (spec->dots_anim) gfx_anim_dots(c, 64, 42, elapsed_ms / 120u, true);
+        if (line1) gfx_draw_text_centered(c, 55, line1, 1, true);
+    } else if (lay.scale == 2) {
+        draw_title_layout(c, &lay, 9);
+        if (has_icon) draw_notification_icon(c, spec->icon, 64, 37);
+        else if (spec->dots_anim) gfx_anim_dots(c, 64, 37, elapsed_ms / 120u, true);
+        if (line1) gfx_draw_text_centered(c, 53, line1, 1, true);
     } else {
-        draw_notification_title(c, spec->title, 15, 6);
-        if (spec->icon != NOTIFY_ICON_NONE) {
-            int cy = 42;
-            if (spec->icon == NOTIFY_ICON_CHECK) gfx_icon_check(c, 64, cy, true);
-            else if (spec->icon == NOTIFY_ICON_WARNING) gfx_icon_warning(c, 64, cy, true);
-            else if (spec->icon == NOTIFY_ICON_CONTROLLER) gfx_icon_controller(c, 64, cy, true);
-        } else if (spec->dots_anim) {
-            gfx_anim_dots(c, 64, 42, elapsed_ms / 120, true);
-        }
-        gfx_draw_text_centered(c, 54, spec->line1, 1, true);
+        draw_title_layout(c, &lay, 10);
+        if (has_icon) draw_notification_icon(c, spec->icon, 64, 34);
+        else if (spec->dots_anim) gfx_anim_dots(c, 64, 34, elapsed_ms / 120u, true);
+        if (line1) gfx_draw_text_centered(c, 52, line1, 1, true);
     }
 }
 
@@ -297,20 +428,21 @@ void display_render_notification(display_canvas_t *c,
 void display_render_startup_splash(display_canvas_t *c, uint32_t elapsed_ms)
 {
     gfx_clear(c);
-    gfx_hline(c, 4, 5, 120, true);
-    gfx_hline(c, 4, 59, 120, true);
-    gfx_fill_rect(c, 4, 5, 3, 3, true);
-    gfx_fill_rect(c, 121, 5, 3, 3, true);
-    gfx_fill_rect(c, 4, 57, 3, 3, true);
-    gfx_fill_rect(c, 121, 57, 3, 3, true);
+    gfx_rect(c, 2, 2, DISPLAY_WIDTH - 4, DISPLAY_HEIGHT - 4, true);
 
-    gfx_draw_text_centered(c, 17, "XBOX2PS3", 2, true);
-    gfx_draw_text_centered(c, 38, "INITIALIZING", 1, true);
-    gfx_draw_text_centered(c, 48, "v" BRIDGE_FW_VERSION, 1, true);
+    gfx_draw_text_centered(c, 13, "XBOX2PS3", 2, true);
+    gfx_hline(c, 46, 31, 36, true);
+    gfx_draw_text_centered(c, 36, "INITIALIZING", 1, true);
+    gfx_draw_text_centered(c, 45, "v" BRIDGE_FW_VERSION, 1, true);
 
-    /* Small moving progress pixel along the bottom rule. */
-    int pos = (int)((elapsed_ms % 1000u) * 92u / 1000u);
-    gfx_fill_rect(c, 18 + pos, 58, 10, 1, true);
+    /* Smooth ping-pong activity bar inside a framed track. */
+    gfx_rect(c, 14, 54, 100, 5, true);
+    const int inner_w = 98;
+    const int seg_w = 22;
+    uint32_t phase = elapsed_ms % 1600u;
+    int t = (int)(phase < 800u ? phase : 1600u - phase);
+    int pos = t * (inner_w - seg_w) / 800;
+    gfx_fill_rect(c, 15 + pos, 55, seg_w, 3, true);
 }
 
 typedef struct {
@@ -340,13 +472,32 @@ static bool startup_item_ok(const adapter_status_t *st)
            st->init_ps3_device == ADAPTER_INIT_OK;
 }
 
+static void draw_init_badge(display_canvas_t *c, int x, int y,
+                            adapter_init_state_t state, uint32_t phase)
+{
+    if (state == ADAPTER_INIT_OK) {
+        gfx_fill_rect(c, x, y, 7, 7, true);
+        gfx_line(c, x + 1, y + 4, x + 3, y + 6, false);
+        gfx_line(c, x + 3, y + 6, x + 6, y + 2, false);
+    } else if (state == ADAPTER_INIT_FAILED) {
+        gfx_fill_rect(c, x, y, 7, 7, true);
+        gfx_line(c, x + 1, y + 1, x + 5, y + 5, false);
+        gfx_line(c, x + 5, y + 1, x + 1, y + 5, false);
+    } else {
+        gfx_rect(c, x, y, 7, 7, true);
+        if ((phase & 1u) == 0u) {
+            gfx_fill_rect(c, x + 2, y + 2, 3, 3, true);
+        }
+    }
+}
+
 void display_render_startup_progress(display_canvas_t *c,
                                      const adapter_status_t *st,
                                      uint32_t elapsed_ms)
 {
     gfx_clear(c);
-    gfx_fill_rect(c, 0, 0, DISPLAY_WIDTH, 11, true);
-    gfx_draw_text(c, 2, 2, "INITIALIZATION", 1, false);
+    draw_header_bar(c, "INITIALIZATION");
+    gfx_draw_text_right(c, RIGHT_X, 2, "V" BRIDGE_FW_VERSION, 1, false);
 
     startup_item_t items[4] = {
         { "OLED",       oled_init_state(st->oled_state) },
@@ -355,87 +506,74 @@ void display_render_startup_progress(display_canvas_t *c,
         { "PS3 DEVICE", st->init_ps3_device },
     };
 
-    uint32_t phase = elapsed_ms / 300u;
+    uint32_t phase = elapsed_ms / 250u;
     for (int i = 0; i < 4; i++) {
-        int y = 14 + i * 10;
-        if (items[i].state == ADAPTER_INIT_OK) {
-            gfx_draw_text(c, 18, y, "[OK]", 1, true);
-        } else if (items[i].state == ADAPTER_INIT_FAILED) {
-            gfx_draw_text(c, 18, y, "[!!]", 1, true);
-        } else {
-            /* Animated pending marker: [.] [..] [...]. */
-            unsigned dots = (unsigned)(phase % 3u) + 1u;
-            const char *marker = "   ";
-            if (dots == 1) marker = ".  ";
-            else if (dots == 2) marker = ".. ";
-            else marker = "...";
-            gfx_draw_text(c, 18, y, "[", 1, true);
-            gfx_draw_text(c, 24, y, marker, 1, true);
-            gfx_draw_text(c, 42, y, "]", 1, true);
-        }
-        gfx_draw_text(c, 52, y, items[i].label, 1, true);
+        int y = 13 + i * 10;
+        draw_init_badge(c, 5, y, items[i].state, phase + (uint32_t)i);
+        gfx_draw_text(c, 18, y, items[i].label, 1, true);
     }
 
+    gfx_hline(c, 12, 51, DISPLAY_WIDTH - 24, true);
     const char *footer = "PLEASE WAIT";
     if (st->startup_finished) {
         footer = startup_item_ok(st) ? "COMPLETE" : "INIT FAILED";
     }
-    gfx_draw_text_centered(c, 55, footer, 1, true);
+    gfx_draw_text_centered(c, 54, footer, 1, true);
 }
 
 void display_render_startup_result(display_canvas_t *c, bool ok,
                                    uint32_t elapsed_ms)
 {
     gfx_clear(c);
-    gfx_hline(c, 4, 4, 120, true);
-    gfx_hline(c, 4, 59, 120, true);
-    if (ok) {
-        gfx_draw_text_centered(c, 11, "ADAPTER", 2, true);
-        gfx_draw_text_centered(c, 26, "READY", 2, true);
-        gfx_icon_check(c, 64, 49, true);
-    } else {
-        gfx_draw_text_centered(c, 10, "INIT", 2, true);
-        gfx_draw_text_centered(c, 24, "FAILED", 2, true);
-        gfx_icon_warning(c, 64, 43, true);
-        gfx_draw_text_centered(c, 55, "CHECK SERIAL LOG", 1, true);
-    }
     (void)elapsed_ms;
+    if (ok) {
+        gfx_draw_text_centered(c, 9, "ADAPTER", 2, true);
+        gfx_draw_text_centered(c, 25, "READY", 2, true);
+        gfx_icon_check(c, 64, 52, true);
+    } else {
+        gfx_draw_text_centered(c, 6, "INIT", 2, true);
+        gfx_draw_text_centered(c, 21, "FAILED", 2, true);
+        gfx_icon_warning(c, 64, 45, true);
+        gfx_draw_text_centered(c, 56, "CHECK SERIAL LOG", 1, true);
+    }
 }
 
 /* ---------- main dashboard ---------- */
 
-static const char *dashboard_footer(const adapter_status_t *st)
+static void dashboard_footer(const adapter_status_t *st, char *out, size_t cap)
 {
-    if (st->p2_ready) return "P2 READY";
+    if (st->p2_ready) {
+        if (ps3_port_is_valid(st->ps3_port)) {
+            snprintf(out, cap, "%s READY", ps3_port_label(st->ps3_port));
+        } else {
+            snprintf(out, cap, "PS3 READY");
+        }
+        return;
+    }
     if (st->bt_state == ADAPTER_BT_STATE_ERROR ||
         st->bt_state == ADAPTER_BT_STATE_DISABLED ||
         st->xbox_state == ADAPTER_XBOX_STATE_FAILED ||
         st->ps3_state == ADAPTER_PS3_STATE_FAILED) {
-        return "LINK ERROR";
+        snprintf(out, cap, "LINK ERROR");
+        return;
     }
     if (st->xbox_connected && st->ps3_connected && !st->ds3_enabled) {
-        return "INITIALIZING DS3";
+        snprintf(out, cap, "INITIALIZING DS3");
+        return;
     }
-    if (st->xbox_connected && !st->ps3_connected) return "WAITING FOR PS3";
-    if (!st->xbox_connected && st->ps3_connected) return "WAITING FOR XBOX";
-    if (st->xbox_state == ADAPTER_XBOX_STATE_DISCOVERING) return "SEARCHING XBOX";
-    return "NOT READY";
-}
-
-static void draw_state_row(display_canvas_t *c, int y, const char *label,
-                           const char *state, bool good, bool error)
-{
-    if (error) {
-        /* small cross */
-        gfx_line(c, 3, y + 2, 7, y + 6, true);
-        gfx_line(c, 7, y + 2, 3, y + 6, true);
-    } else if (good) {
-        gfx_fill_rect(c, 3, y + 3, 4, 4, true);
-    } else {
-        gfx_rect(c, 3, y + 2, 5, 5, true);
+    if (st->xbox_connected && !st->ps3_connected) {
+        snprintf(out, cap, "WAITING FOR PS3");
+        return;
     }
-    gfx_draw_text(c, 12, y + 1, label, 1, true);
-    gfx_draw_text_right(c, DISPLAY_WIDTH - 2, y + 1, state, 1, true);
+    if (!st->xbox_connected && st->ps3_connected) {
+        snprintf(out, cap, "WAITING FOR XBOX");
+        return;
+    }
+    if (st->xbox_state == ADAPTER_XBOX_STATE_DISCOVERING) {
+        snprintf(out, cap, "SEARCHING XBOX");
+        return;
+    }
+    snprintf(out, cap, "NOT READY");
 }
 
 void display_render_dashboard(display_canvas_t *c,
@@ -452,31 +590,34 @@ void display_render_dashboard(display_canvas_t *c,
     draw_state_row(c, 12, "XBOX", adapter_xbox_state_label(st->xbox_state),
                    xb_good, xb_err);
 
+    char ps3_state[24];
+    adapter_ps3_state_text(st->ps3_state, st->ps3_port,
+                           ps3_state, sizeof(ps3_state));
     bool ps_good = st->ps3_state == ADAPTER_PS3_STATE_P2_READY;
     bool ps_err = st->ps3_state == ADAPTER_PS3_STATE_FAILED;
-    draw_state_row(c, 23, "PS3", adapter_ps3_state_label(st->ps3_state),
-                   ps_good, ps_err);
+    draw_state_row(c, 21, "PS3", ps3_state, ps_good, ps_err);
 
-    gfx_hline(c, 1, 34, DISPLAY_WIDTH - 2, true);
+    gfx_hline(c, 2, 30, DISPLAY_WIDTH - 4, true);
+
+    draw_battery(c, LEFT_X, 33, bridge ? &bridge->raw : NULL);
     char battery_text[24];
     if (bridge && bridge->raw.battery_valid) {
-        snprintf(battery_text, sizeof(battery_text), "BAT: %s%u%%%s",
-                 bridge->raw.battery_percent_exact ? "" : "EST ", bridge->raw.battery_percent,
-                 bridge->raw.battery_power_known && bridge->raw.battery_charging ? " USB" : "");
+        snprintf(battery_text, sizeof(battery_text), "BAT %s%u%%%s",
+                 bridge->raw.battery_percent_exact ? "" : "EST ",
+                 bridge->raw.battery_percent,
+                 bridge->raw.battery_power_known && bridge->raw.battery_charging
+                     ? " USB" : "");
     } else {
-        snprintf(battery_text, sizeof(battery_text), "BAT: UNKNOWN");
+        snprintf(battery_text, sizeof(battery_text), "BAT UNKNOWN");
     }
-    gfx_draw_text(c, 2, 36, battery_text, 1, true);
-    gfx_draw_text(c, 2, 45, "OUTPUT: DUALSHOCK 3", 1, true);
-    gfx_hline(c, 1, 54, DISPLAY_WIDTH - 2, true);
+    gfx_draw_text(c, LEFT_X + 25, 34, battery_text, 1, true);
 
-    const char *footer = dashboard_footer(st);
-    if (st->p2_ready) {
-        gfx_fill_rect(c, 0, 56, DISPLAY_WIDTH, 8, true);
-        gfx_draw_text_centered(c, 57, footer, 1, false);
-    } else {
-        gfx_draw_text_centered(c, 57, footer, 1, true);
-    }
+    gfx_draw_text(c, LEFT_X, 45, "OUTPUT: DUALSHOCK 3", 1, true);
+
+    char footer[24];
+    dashboard_footer(st, footer, sizeof(footer));
+    gfx_fill_rect(c, 0, FOOTER_Y, DISPLAY_WIDTH, FOOTER_H, true);
+    gfx_draw_text_centered(c, FOOTER_Y + 2, footer, 1, false);
 }
 
 /* ---------- connection details ---------- */
@@ -489,30 +630,34 @@ void display_render_connections(display_canvas_t *c,
     gfx_clear(c);
     draw_header(c, "CONNECTIONS", page);
 
-    draw_tag(c, 1, 11, "XBOX");
-    gfx_draw_text_right(c, DISPLAY_WIDTH - 2, 12,
-                        adapter_xbox_state_label(st->xbox_state), 1, true);
+    bool xb_good = st->xbox_state == ADAPTER_XBOX_STATE_CONNECTED;
+    bool xb_err = st->xbox_state == ADAPTER_XBOX_STATE_FAILED ||
+                  st->xbox_state == ADAPTER_XBOX_STATE_BLUETOOTH_DISABLED;
+    draw_state_row(c, 12, "XBOX", adapter_xbox_state_label(st->xbox_state),
+                   xb_good, xb_err);
 
-    char line[40];
-    snprintf(line, sizeof(line), "MAC %s", st->xbox_mac);
-    gfx_draw_text(c, 1, 21, line, 1, true);
+    gfx_draw_text(c, LEFT_X, 21, "MAC", 1, true);
+    gfx_draw_text_right(c, RIGHT_X, 21, st->xbox_mac, 1, true);
 
-    snprintf(line, sizeof(line), "RX %lu  ERR %lu",
-             (unsigned long)(bridge ? bridge->xbox_reports : 0),
-             (unsigned long)(bridge ? bridge->xbox_reports_bad : 0));
-    gfx_draw_text(c, 1, 30, line, 1, true);
+    char rx[16], err[16], counters[40];
+    format_count(bridge ? bridge->xbox_reports : 0, rx, sizeof(rx));
+    format_count(bridge ? bridge->xbox_reports_bad : 0, err, sizeof(err));
+    snprintf(counters, sizeof(counters), "RX %s  ERR %s", rx, err);
+    gfx_draw_text(c, LEFT_X, 30, counters, 1, true);
 
-    gfx_hline(c, 1, 36, DISPLAY_WIDTH - 2, true);
+    gfx_hline(c, 4, 38, DISPLAY_WIDTH - 8, true);
 
-    draw_tag(c, 1, 38, "PS3");
-    gfx_draw_text_right(c, DISPLAY_WIDTH - 2, 39,
-                        adapter_ps3_state_label(st->ps3_state), 1, true);
+    char ps3_state[24];
+    adapter_ps3_state_text(st->ps3_state, st->ps3_port,
+                           ps3_state, sizeof(ps3_state));
+    bool ps_good = st->ps3_state == ADAPTER_PS3_STATE_P2_READY;
+    bool ps_err = st->ps3_state == ADAPTER_PS3_STATE_FAILED;
+    draw_state_row(c, 40, "PS3", ps3_state, ps_good, ps_err);
 
-    snprintf(line, sizeof(line), "LOC %s", st->local_mac);
-    gfx_draw_text(c, 1, 47, line, 1, true);
-
-    snprintf(line, sizeof(line), "REM %s", st->ps3_mac);
-    gfx_draw_text(c, 1, 56, line, 1, true);
+    gfx_draw_text(c, LEFT_X, 48, "LOC", 1, true);
+    gfx_draw_text_right(c, RIGHT_X, 48, st->local_mac, 1, true);
+    gfx_draw_text(c, LEFT_X, 56, "REM", 1, true);
+    gfx_draw_text_right(c, RIGHT_X, 56, st->ps3_mac, 1, true);
 }
 
 /* ---------- controller input monitor ---------- */
@@ -526,7 +671,8 @@ void display_render_inputs(display_canvas_t *c,
     draw_header(c, "XBOX INPUT", page);
 
     if (!bridge || !st->xbox_connected) {
-        gfx_draw_text_centered(c, 28, "XBOX DISCONNECTED", 1, true);
+        gfx_draw_text_centered(c, 24, "XBOX DISCONNECTED", 1, true);
+        gfx_draw_text_centered(c, 38, "WAITING TO RECONNECT", 1, true);
         return;
     }
 
@@ -534,50 +680,69 @@ void display_render_inputs(display_canvas_t *c,
     uint32_t b = raw->buttons;
 
     if (!raw->valid) {
-        gfx_draw_text_centered(c, 30, "WAITING FOR INPUT", 1, true);
+        gfx_draw_text_centered(c, 24, "XBOX CONNECTED", 1, true);
+        gfx_draw_text_centered(c, 38, "WAITING FOR INPUT", 1, true);
         return;
     }
 
-    /* Row 1: face buttons + bumpers + battery */
-    draw_button(c, 1, 12, 12, 10, "A", (b & CTRL_BTN_A) != 0);
-    draw_button(c, 14, 12, 12, 10, "B", (b & CTRL_BTN_B) != 0);
-    draw_button(c, 27, 12, 12, 10, "X", (b & CTRL_BTN_X) != 0);
-    draw_button(c, 40, 12, 12, 10, "Y", (b & CTRL_BTN_Y) != 0);
-    draw_button(c, 57, 12, 18, 10, "LB", (b & CTRL_BTN_LB) != 0);
-    draw_button(c, 76, 12, 18, 10, "RB", (b & CTRL_BTN_RB) != 0);
-    draw_battery(c, 101, 13, raw);
+    /* Row 1: face buttons, bumpers, battery */
+    draw_button(c, 3, 11, 11, 9, "A", (b & CTRL_BTN_A) != 0);
+    draw_button(c, 15, 11, 11, 9, "B", (b & CTRL_BTN_B) != 0);
+    draw_button(c, 27, 11, 11, 9, "X", (b & CTRL_BTN_X) != 0);
+    draw_button(c, 39, 11, 11, 9, "Y", (b & CTRL_BTN_Y) != 0);
+    draw_button(c, 55, 11, 15, 9, "LB", (b & CTRL_BTN_LB) != 0);
+    draw_button(c, 71, 11, 15, 9, "RB", (b & CTRL_BTN_RB) != 0);
+    draw_battery(c, 103, 11, raw);
 
-    /* Row 2: View / Menu / Guide / Share */
-    draw_button(c, 1, 23, 27, 10, "VIEW", (b & CTRL_BTN_VIEW) != 0);
-    draw_button(c, 29, 23, 27, 10, "MENU", (b & CTRL_BTN_MENU) != 0);
-    draw_button(c, 57, 23, 33, 10, "GUIDE", (b & CTRL_BTN_GUIDE) != 0);
-    draw_button(c, 91, 23, 34, 10, "SHARE", (b & CTRL_BTN_SHARE) != 0);
+    /* Row 2: View / Menu / Guide / Share as clean highlight pills */
+    draw_pill(c, 4, 22, "VIEW", (b & CTRL_BTN_VIEW) != 0);
+    draw_pill(c, 33, 22, "MENU", (b & CTRL_BTN_MENU) != 0);
+    draw_pill(c, 62, 22, "GUIDE", (b & CTRL_BTN_GUIDE) != 0);
+    draw_pill(c, 96, 22, "SHARE", (b & CTRL_BTN_SHARE) != 0);
 
-    /* Bottom labels */
-    gfx_draw_text(c, 8, 35, (b & CTRL_BTN_L3) ? "L3" : "L", 1, true);
-    gfx_draw_text(c, 30, 35, (b & CTRL_BTN_R3) ? "R3" : "R", 1, true);
-    gfx_draw_text(c, 52, 35, "DP", 1, true);
-    gfx_draw_text(c, 68, 35, "LT", 1, true);
-    gfx_draw_text(c, 68, 48, "RT", 1, true);
+    /* Bottom left: analog sticks with L3/R3 state above */
+    draw_pill(c, 8, 32, "L3", (b & CTRL_BTN_L3) != 0);
+    draw_pill(c, 32, 32, "R3", (b & CTRL_BTN_R3) != 0);
+    draw_stick(c, 3, 41, 22, raw->lx, raw->ly, true);
+    draw_stick(c, 27, 41, 22, raw->rx, raw->ry, true);
 
-    /* Analog sticks + d-pad boxes */
-    draw_stick(c, 1, 42, 20, raw->lx, raw->ly, true);
-    draw_stick(c, 23, 42, 20, raw->rx, raw->ry, true);
-    draw_dpad(c, 45, 42, b);
+    /* Bottom middle: D-pad */
+    draw_dpad(c, 52, 41, 22, b);
 
-    /* Triggers: bar uses 10-bit raw value; numeric value is 8-bit mapped. */
+    /* Bottom right: triggers with numeric 8-bit values */
     uint32_t lt_map = ((uint32_t)raw->lt_raw * 255u + 511u) / 1023u;
     uint32_t rt_map = ((uint32_t)raw->rt_raw * 255u + 511u) / 1023u;
-    draw_bar(c, 82, 36, 24, 7, raw->lt_raw, 1023);
-    draw_bar(c, 82, 49, 24, 7, raw->rt_raw, 1023);
     char val[8];
+
+    gfx_draw_text(c, 77, 33, "LT", 1, true);
     snprintf(val, sizeof(val), "%3lu", (unsigned long)lt_map);
-    gfx_draw_text(c, 110, 35, val, 1, true);
+    gfx_draw_text_right(c, RIGHT_X, 33, val, 1, true);
+    draw_bar(c, 77, 41, 48, 6, raw->lt_raw, 1023);
+
+    gfx_draw_text(c, 77, 49, "RT", 1, true);
     snprintf(val, sizeof(val), "%3lu", (unsigned long)rt_map);
-    gfx_draw_text(c, 110, 48, val, 1, true);
+    gfx_draw_text_right(c, RIGHT_X, 49, val, 1, true);
+    draw_bar(c, 77, 57, 48, 6, raw->rt_raw, 1023);
 }
 
 /* ---------- system information ---------- */
+
+static const char *oled_state_text(const adapter_status_t *st, char *buf, size_t cap)
+{
+    switch (st->oled_state) {
+    case ADAPTER_PERIPH_OK:
+        snprintf(buf, cap, "OLED OK %02X",
+                 (unsigned)(CONFIG_BRIDGE_OLED_I2C_ADDR & 0xFF));
+        return buf;
+    case ADAPTER_PERIPH_ERROR:
+        return "OLED ERR";
+    case ADAPTER_PERIPH_DISABLED:
+        return "OLED OFF";
+    case ADAPTER_PERIPH_INITIALIZING:
+    default:
+        return "OLED INIT";
+    }
+}
 
 void display_render_system(display_canvas_t *c,
                            const adapter_status_t *st,
@@ -588,12 +753,9 @@ void display_render_system(display_canvas_t *c,
     draw_header(c, "SYSTEM", page);
 
     esp_chip_info_t chip;
+    memset(&chip, 0, sizeof(chip));
     esp_chip_info(&chip);
     const char *model = "ESP32";
-    switch (chip.model) {
-    case CHIP_ESP32: model = "ESP32"; break;
-    default: model = "ESP32"; break;
-    }
     unsigned rev_major = (unsigned)(chip.revision / 100);
     unsigned rev_minor = (unsigned)(chip.revision % 100);
 
@@ -605,9 +767,9 @@ void display_render_system(display_canvas_t *c,
     char left[32], right[32];
 
     /* Row 1: firmware + chip */
-    gfx_draw_text(c, 2, 13, "FW " BRIDGE_FW_VERSION, 1, true);
-    snprintf(right, sizeof(right), "%s v%u.%u", model, rev_major, rev_minor);
-    gfx_draw_text_right(c, DISPLAY_WIDTH - 2, 13, right, 1, true);
+    snprintf(left, sizeof(left), "FW " BRIDGE_FW_VERSION);
+    snprintf(right, sizeof(right), "%s V%u.%u", model, rev_major, rev_minor);
+    draw_field_pair(c, 11, left, right);
 
     /* Row 2: CPU + heap */
 #ifdef CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ
@@ -615,25 +777,44 @@ void display_render_system(display_canvas_t *c,
 #else
     snprintf(left, sizeof(left), "CPU 160MHZ");
 #endif
-    gfx_draw_text(c, 2, 22, left, 1, true);
-    snprintf(right, sizeof(right), "HEAP %luk",
+    snprintf(right, sizeof(right), "HEAP %luK",
              (unsigned long)(esp_get_free_heap_size() / 1024));
-    gfx_draw_text_right(c, DISPLAY_WIDTH - 2, 22, right, 1, true);
+    draw_field_pair(c, 20, left, right);
 
     /* Row 3: Bluetooth + uptime */
     snprintf(left, sizeof(left), "BT %s", adapter_bt_state_label(st->bt_state));
-    gfx_draw_text(c, 2, 31, left, 1, true);
     snprintf(right, sizeof(right), "UP %02u:%02u:%02u", up_h, up_m, up_s);
-    gfx_draw_text_right(c, DISPLAY_WIDTH - 2, 31, right, 1, true);
+    draw_field_pair(c, 29, left, right);
 
-    /* Timing refresh is driven by the existing 80 ms display task, never RX. */
-    snprintf(left, sizeof(left), "IN %lu OUT %lu ms",
-             (unsigned long)(latency_avg(&bridge->latency, LAT_RX_INTERVAL) / 1000),
-             (unsigned long)(latency_avg(&bridge->latency, LAT_TX_INTERVAL) / 1000));
-    gfx_draw_text(c, 2, 40, left, 1, true);
-    snprintf(left, sizeof(left), "PROC %lu us",
-             (unsigned long)latency_avg(&bridge->latency, LAT_RX_SUBMIT));
-    gfx_draw_text(c, 2, 49, left, 1, true);
-    snprintf(left, sizeof(left), "DROP %lu", (unsigned long)bridge->latency.dropped);
-    gfx_draw_text(c, 2, 57, left, 1, true);
+    /* Row 4: OLED + rotation */
+    char oled[20];
+    if (st->auto_rotate) {
+#ifdef CONFIG_BRIDGE_SCREEN_ROTATE_MS
+        unsigned rot_s = (unsigned)((CONFIG_BRIDGE_SCREEN_ROTATE_MS + 500) / 1000);
+#else
+        unsigned rot_s = 8;
+#endif
+        if (rot_s < 1) rot_s = 1;
+        if (rot_s > 99) rot_s = 99;
+        snprintf(right, sizeof(right), "ROT %uS", rot_s);
+    } else {
+        snprintf(right, sizeof(right), "ROT OFF");
+    }
+    draw_field_pair(c, 38, oled_state_text(st, oled, sizeof(oled)), right);
+
+    /* Row 5: I/O interval + RX-to-submit processing time */
+    uint32_t in_ms = bridge ? latency_avg(&bridge->latency, LAT_RX_INTERVAL) / 1000u : 0;
+    uint32_t out_ms = bridge ? latency_avg(&bridge->latency, LAT_TX_INTERVAL) / 1000u : 0;
+    uint32_t proc_us = bridge ? latency_avg(&bridge->latency, LAT_RX_SUBMIT) : 0;
+    char proc[16];
+    snprintf(left, sizeof(left), "I/O %lu/%lu",
+             (unsigned long)in_ms, (unsigned long)out_ms);
+    format_proc_us(proc_us, proc, sizeof(proc));
+    snprintf(right, sizeof(right), "PROC %s", proc);
+    /* Keep at least one character cell between the two fields. */
+    if (gfx_text_width(left, 1) + gfx_text_width(right, 1) + 6 >
+        RIGHT_X - LEFT_X) {
+        snprintf(right, sizeof(right), "%s", proc);
+    }
+    draw_field_pair(c, 47, left, right);
 }

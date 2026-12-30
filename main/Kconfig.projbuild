@@ -84,61 +84,8 @@ menu "Xbox-PS3 Bridge Status Interface"
     config BRIDGE_SCREEN_ROTATE_MS
         int "Screen rotation interval (ms)"
         depends on BRIDGE_SCREEN_ROTATE
-        default 5000
+        default 8000
         range 1000 60000
-
-    config BRIDGE_BUZZER_ENABLED
-        bool "Enable buzzer notifications"
-        default y
-        help
-            Enable the notification buzzer task. When disabled, no GPIO or
-            LEDC channel is configured and no buzzer task is created.
-
-    config BRIDGE_BUZZER_GPIO
-        int "Buzzer output GPIO"
-        depends on BRIDGE_BUZZER_ENABLED
-        default 18
-        range 0 39
-        help
-            GPIO connected to the buzzer driver input. Do not drive a
-            buzzer coil directly from an ESP32 pin; use a transistor/MOSFET
-            driver (see docs/WIRING.md for current limits).
-
-    choice BRIDGE_BUZZER_TYPE
-        prompt "Buzzer type"
-        depends on BRIDGE_BUZZER_ENABLED
-        default BRIDGE_BUZZER_TYPE_PASSIVE
-        help
-            Choose based on how the buzzer is actually built, never from
-            the polarity marking alone. Active buzzers contain their own
-            oscillator and are switched by GPIO level. Passive buzzers are
-            piezo/electromagnetic transducers that need a square wave from
-            LEDC. If unsure, test with 2 kHz PWM: a passive buzzer makes a
-            clear tone, an active one usually just clicks/whines.
-
-        config BRIDGE_BUZZER_TYPE_ACTIVE
-            bool "Active buzzer (GPIO on/off)"
-
-        config BRIDGE_BUZZER_TYPE_PASSIVE
-            bool "Passive buzzer (LEDC PWM tone)"
-    endchoice
-
-    config BRIDGE_BUZZER_DUTY_PERCENT
-        int "Passive buzzer PWM duty cycle (%)"
-        depends on BRIDGE_BUZZER_ENABLED && BRIDGE_BUZZER_TYPE_PASSIVE
-        default 50
-        range 10 90
-        help
-            PWM duty cycle for passive buzzers. 50% is loudest for a
-            piezo; lower values are quieter.
-
-    config BRIDGE_BUZZER_SOUNDS_ENABLED
-        bool "Enable notification sounds at boot"
-        depends on BRIDGE_BUZZER_ENABLED
-        default y
-        help
-            Initial state of the global sound enable flag. Sounds can be
-            toggled at runtime with the serial command 'sound on|off'.
 
 endmenu
 

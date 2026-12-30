@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "adapter_events.h"
@@ -11,7 +12,7 @@ extern "C" {
 
 /* Shared, thread-safe snapshot of the adapter's real runtime state.
  * Bluetooth callbacks/tasks only update status and post non-blocking events;
- * the OLED, buzzer and diagnostics read this snapshot. */
+ * the OLED and diagnostics read this snapshot. */
 
 typedef enum {
     ADAPTER_BT_STATE_DISABLED = 0,
@@ -66,11 +67,7 @@ typedef struct {
     adapter_init_state_t init_ps3_device;
 
     adapter_periph_state_t oled_state;
-    adapter_periph_state_t buzzer_state;
     bool oled_enabled;
-    bool buzzer_enabled;
-    bool buzzer_passive;
-    bool sounds_enabled;
 
     adapter_xbox_state_t xbox_state;
     adapter_ps3_state_t ps3_state;
@@ -79,6 +76,7 @@ typedef struct {
     bool ps3_connected;       /* HID link established */
     bool ds3_enabled;         /* PS3 feature SET 0xF4 received */
     bool p2_ready;            /* DS3 enabled + input reports actually sent */
+    uint8_t ps3_port;         /* 1..7 from DS3 LED report, 0 = not known yet */
 
     char local_mac[18];
     char xbox_mac[18];
@@ -102,10 +100,8 @@ typedef struct {
 void adapter_status_init(void);
 void adapter_status_get(adapter_status_t *out);
 
-/* Peripheral health (OLED / buzzer).  Never affects Bluetooth state. */
+/* Display health.  Never affects Bluetooth state. */
 void adapter_status_set_oled(adapter_periph_state_t state);
-void adapter_status_set_buzzer(adapter_periph_state_t state, bool passive, bool enabled);
-void adapter_status_set_sounds_enabled(bool enabled);
 
 /* Bluetooth stack and host/device initialization stages. */
 void adapter_status_on_bt_initializing(void);
@@ -142,12 +138,20 @@ void adapter_status_on_ps3_disconnected(int reason);
 void adapter_status_on_ps3_failed(int code, bool pairing_failed);
 void adapter_status_on_ds3_enabled(void);
 void adapter_status_on_p2_ready(void);
+/* Assigned PS3 player port decoded from the DS3 LED output report.  Invalid
+ * or unknown masks are ignored so the last valid assignment is retained. */
+void adapter_status_on_ps3_port(uint8_t port);
+void adapter_status_reset_ps3_port(void);
 
 void adapter_status_note_error(adapter_source_t source, int code, bool pairing_failed);
 
 const char *adapter_xbox_state_label(adapter_xbox_state_t state);
 const char *adapter_ps3_state_label(adapter_ps3_state_t state);
 const char *adapter_bt_state_label(adapter_bt_state_t state);
+/* Formats the PS3 state for display (e.g. "P3 READY" when the port is known,
+ * "READY" before the LED assignment arrives). */
+void adapter_ps3_state_text(adapter_ps3_state_t state, uint8_t port,
+                            char *out, size_t cap);
 
 #ifdef __cplusplus
 }

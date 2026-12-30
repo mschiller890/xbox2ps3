@@ -117,7 +117,8 @@ For any supported choice, implement exactly one change with an evidence
 comment and appropriate fallback, then compare default and chosen firmware
 on PS3 and laptop using identical input. Record mean/p95/p99/max, send and
 handoff cadence, >100 ms gaps, stuck sends, congestion and trace loss.
-Confirm PS3 P2 assignment and all controls after every change. Packet capture
+Confirm the PS3 player-slot assignment (dynamic `P#` decoded from the DS3 LED
+output report) and all controls after every change. Packet capture
 is still needed for master polling, sniff initiator/acceptance, L2CAP QoS
 negotiation and F4/F5 presence. Game/display reference measurement is needed
 for true end-to-end delay; firmware timestamps cannot supply it.
@@ -148,7 +149,7 @@ remote acceptance.
 
 ## PS3 verification
 
-P2 assignment, all controls, F4/F5 traffic, sniff/poll behavior, QoS acceptance,
+Player-slot assignment (`P#`), all controls, F4/F5 traffic, sniff/poll behavior, QoS acceptance,
 and before/after mean/p95/p99/max/cadence/stall counts: **not yet measured**.
 
 ## Laptop comparison

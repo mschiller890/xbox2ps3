@@ -78,11 +78,9 @@ observed `Mapped` values or PASS/FAIL in the notes.
 - [ ] View/Back → Select; Menu/Start → Start; Guide → PS button.
 - [ ] LT analog reaches L2 pressure ~255; RT reaches R2 pressure ~255.
 - [ ] L2/R2 digital bits appear around the configured threshold (default 24).
-- [ ] Deadzone: `deadzone 15` then `save`; small stick offsets return 128.
 - [ ] Trigger threshold: `threshold 80` then `save`; digital trigger requires
-      deeper pull. `reset_config` returns defaults (10%, 24, no swaps).
-- [ ] `swap_sticks on` swaps sticks; `swap_triggers on` swaps triggers;
-      `save` persists across `reboot`.
+      deeper pull. `reset_config` returns defaults (threshold 24, no swap).
+- [ ] `swap_triggers on` swaps LT/RT; `save` persists across `reboot`.
 - [ ] `status` battery fields update when report ID 4 is received
       (`battery_valid=yes`, capacity/charging sane).
 
@@ -100,7 +98,7 @@ observed `Mapped` values or PASS/FAIL in the notes.
 - [ ] `xbox disconnect` closes the link; reconnect/rescan behavior as
       documented.
 
-## Stage 3 — PS3 registration as P2
+## Stage 3 — PS3 registration and player-slot assignment
 
 - [ ] Boot PS3 with the existing DualSense plugin unchanged.
 - [ ] Connect DualSense wirelessly and confirm it works as **P1** (its normal
@@ -123,29 +121,34 @@ observed `Mapped` values or PASS/FAIL in the notes.
   - [ ] SET `0xF4` (enable)
   - [ ] `PS3 enabled (F4); starting input reports`
 - [ ] `status` shows `PS3: connected=yes enabled=yes`, `f4` >= 1, and `sent`
-      increasing ~25/second.
+      increasing ~25/second. Before the console's LED report arrives, `port=`
+      is `none`; after it arrives, `port=P#` matches the assigned slot.
+- [ ] OLED dashboard footer shows `P# READY` matching that same slot (or
+      `PS3 READY` before assignment); `Adapter:` shows `ps3=P# READY`.
 - [ ] No `No F4 enable within 2000 ms; disconnecting for retry` loop.
 - [ ] No unexpected `feature_set failed`, `input_set failed`, or Bluetooth
       error messages.
-- [ ] PS3 assigns the bridge controller a player number. Confirm it is **P2**
-      while DualSense is **P1**. Record actual player assignment/LEDs:
-      ______________
+- [ ] PS3 assigns the bridge controller a player number (normally **P2**
+      while DualSense is **P1**). Confirm the OLED footer, `PS3: ... port=`,
+      and `Adapter: ... ps3=` all show that actual `P#`. Record actual player
+      assignment/LEDs: ______________
 - [ ] If player numbers are reversed, disconnect/reconnect in order
-      (DualSense first, then bridge) and confirm P1/P2; record result.
+      (DualSense first, then bridge) and confirm the assigned slots and dynamic
+      port labels; record result.
 
 ### PS3 gameplay/control checks
 
-- [ ] XMB navigation with bridge as P2: D-pad/left stick moves, A/Cross
+- [ ] XMB navigation with bridge on its assigned slot: D-pad/left stick moves, A/Cross
       selects, B/Circle cancels, PS/Guide opens XMB where applicable.
 - [ ] In a two-player-capable game or system menu, both DualSense (P1) and
-      Xbox bridge (P2) respond simultaneously and independently.
+      Xbox bridge (its assigned `P#`) respond simultaneously and independently.
 - [ ] Verify buttons on PS3 match MAPPING.md: Cross/Circle/Square/Triangle,
       L1/R1/L2/R2 (analog + digital), L3/R3, Select, Start, PS button, sticks,
       D-pad and diagonals.
 - [ ] Verify trigger analog pressure in a game/menu that uses it (e.g.,
       racing/throttle) or via PS3 input test if available.
-- [ ] Check deadzone/response feel; adjust with `deadzone`/`threshold` if
-      needed and record chosen values: ______________
+- [ ] Check stick response/center values and trigger threshold feel; adjust
+      with `threshold` if needed and record chosen values: ______________
 
 ### PS3 reconnect / power-cycle checks
 
@@ -171,8 +174,8 @@ Save and attach (or summarize in docs/VERIFICATION.md):
 - [ ] `status` output while both Xbox and PS3 are connected/enabled.
 - [ ] `[XBOX RX]` samples for each button/axis (especially `len` on report 1).
 - [ ] `[PS3 TX]` samples and PS3 feature GET/SET list.
-- [ ] PS3 screen evidence of device name/registration and P2 assignment
-      (photo/screenshot/notes).
+- [ ] PS3 screen evidence of device name/registration and assigned player slot
+      (photo/screenshot/notes), including dynamic `P#` in `status` / OLED.
 - [ ] Any failure logs plus exact reproduction steps.
 
 ## Known caveats to watch

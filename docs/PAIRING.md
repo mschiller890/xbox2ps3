@@ -30,11 +30,11 @@ status          # connection state and counters
 diag on         # verbose report/feature logging (default off; can add input delay)
 diag off        # quieter log
 xbox scan       # start a 10 s inquiry scan
-xbox connect AA:BB:CC:DD:EE:FF
-xbox disconnect
+xbox connect AA:BB:CC:DD:EE:FF [classic|ble [public|random]]
+xbox disconnect # close the link and pause automatic reconnect
 xbox forget     # forget saved Xbox MAC
 ps3 connect AA:BB:CC:DD:EE:FF
-ps3 disconnect
+ps3 disconnect  # close the link and pause automatic paging
 ps3 forget      # forget saved PS3 MAC
 reboot
 ```
@@ -82,8 +82,10 @@ or PC.
 
 ### If the controller is not discovered
 
-- Run `xbox scan` manually, or `xbox connect <MAC>` if you know its Bluetooth
-  address.
+- Run `xbox scan` manually, or `xbox connect <MAC> [classic|ble [public|random]]`
+  if you know its Bluetooth address. Use `ble` for firmware 5.15+ controllers
+  (public address unless you know it is random); the saved transport is kept
+  when the transport word is omitted.
 - Confirm the Xbox logo is flashing quickly (pairing mode), not slowly
   (looking for its last host).
 - Turn off Bluetooth on any nearby PC/console that may be grabbing the
@@ -103,6 +105,8 @@ or PC.
   pairing mode can pair it; the newly found MAC replaces the saved one.
 - **Force a new pairing:** `xbox forget`, then put the controller in pairing
   mode and run `xbox scan` (or wait for the automatic scan).
+- **Manual pause:** `xbox disconnect` closes the link and pauses automatic
+  reconnection; `xbox connect <MAC>`, `xbox scan`, or a reboot resumes it.
 - **Idle input:** a controller may send reports only when inputs change. The
   adapter retains a quiet HID link; Bluetooth supervision/close events handle
   actual loss. Missing first input after 10 seconds produces one diagnostic
@@ -111,7 +115,10 @@ or PC.
 ## Part 2 — PS3 registration and pairing
 
 The intended final setup keeps the existing DualSense plugin as **P1** and
-adds the ESP32 bridge as **P2**. The bridge has no USB connection to the PS3;
+adds the ESP32 bridge in the next free player slot (normally **P2**). The
+bridge no longer assumes a fixed port: it decodes the assigned slot
+(`P1`–`P7`) from the PS3's DS3 LED output report and displays it as `P#`.
+The bridge has no USB connection to the PS3;
 registration uses the PS3 XMB Bluetooth device menu.
 
 ### Before you start
@@ -168,16 +175,20 @@ registration uses the PS3 XMB Bluetooth device menu.
 5. Check `status`:
 
    ```
-   PS3:  local_mac=... connected=yes enabled=yes ps3_mac=<PS3 MAC>
+   PS3:  local_mac=... connected=yes enabled=yes port=P2 ps3_mac=<PS3 MAC>
          connects=1 disconnects=0 f4=1 sent=N feature_get=... feature_set=...
    ```
 
    `connected=yes` means the HID link is up; `enabled=yes` means the PS3 sent
-   `0xF4`; `sent` should increase by roughly 25 per second.
+   `0xF4`; `sent` should increase by roughly 25 per second. `port=` prints
+   `P1`–`P7` after the console's LED output report has been decoded and
+   `none` before assignment/reset. `Adapter: ... ps3=P2 READY` and the OLED
+   dashboard footer show the same dynamic port.
 
-6. Verify the PS3 assigns the bridge as **P2** while the DualSense remains
-   **P1** (controller indicator LEDs / in-game player selection). If player
-   numbers are reversed, disconnect/reconnect so the DualSense connects first,
+6. Verify the PS3 assigns the bridge the expected player slot (normally
+   **P2** while the DualSense remains **P1**; controller indicator LEDs /
+   in-game player selection) and that the OLED/`status` port matches it. If
+   player numbers are reversed, disconnect/reconnect so the DualSense connects first,
    then the bridge (or use the PS3's controller assignment menu).
 
 ### PS3 reconnection after power cycles

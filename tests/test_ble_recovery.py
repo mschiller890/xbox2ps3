@@ -72,23 +72,34 @@ static int warning_count;
 #define XBOX_FIRST_INPUT_WARNING_MS 10000
 static struct {
     bool connected, input_warning_shown, connecting, registered, target_ble, enabled, p2_signaled;
+    bool has_target, incoming_acl, acl_up;
     uint32_t connected_ms, last_attempt_ms, last_send_ms, post_f4_sent, input_send_errors;
+    uint8_t target[6], acl_bda[6];
+    uint32_t acl_setup_ms;
     esp_hidh_dev_t *dev;
 } s_ctx;
 static bool s_received_input;
 static bool s_req_ps3_setup, s_inquiry_paused;
 static int temporary_closes;
 static void esp_hidh_dev_close(esp_hidh_dev_t *dev) { assert(dev); temporary_closes++; }
-static bool s_acl_setup_failed, s_hidd_connected, failed_pairing;
+static bool s_acl_setup_failed, s_hidd_connected, failed_pairing, s_abort_active;
 static int s_acl_setup_reason, failed_calls, failed_reason;
+static int s_mux;
 static void adapter_status_on_ps3_failed(int reason, bool pairing) {
     failed_calls++; failed_reason = reason; failed_pairing = pairing;
 }
+static int teardown_calls, ble_policy_calls;
+static uint8_t teardown_bda[6];
+static bool teardown_restore;
+static uint32_t teardown_at;
+static void start_teardown_abort(const uint8_t bda[6], bool restore_plug, uint32_t t) {
+    teardown_calls++; memcpy(teardown_bda, bda, 6);
+    teardown_restore = restore_plug; teardown_at = t;
+}
+static void apply_xbox_ble_policy(void) { ble_policy_calls++; }
 #define ESP_ERR_INVALID_ARG -10
 #define ESP_ERR_INVALID_STATE -11
 typedef struct { uint8_t bda[6]; uint16_t min_int, max_int, latency, timeout; } esp_ble_conn_update_params_t;
-#define BRIDGE_BLE_FAST_INTERVAL_UNITS 6
-#define BRIDGE_BLE_FAST_TIMEOUT_UNITS 100
 static bool timing_connected = true, timing_target = true;
 static int timing_requests, timing_result;
 static esp_ble_conn_update_params_t last_timing;
@@ -257,23 +268,35 @@ int main(void) {
     assert(s_ctx.connected && warning_count == 1);
     fake_now = 600000; handle_connected_state();
     assert(s_ctx.connected && warning_count == 1);
-    /* A lost PS3 ACL must clear pending setup even if HIDD never opened. */
+    /* A lost PS3 ACL must clear pending setup even if HIDD never opened, and
+     * request a stack-thread teardown of any pending HIDD/L2CAP setup. */
     s_ctx.connected = false; s_ctx.connecting = true; s_ctx.registered = false;
-    s_acl_setup_failed = true; s_acl_setup_reason = 0x108;
+    s_ctx.has_target = true; memset(s_ctx.target, 0x55, 6);
+    s_acl_setup_failed = true; s_acl_setup_reason = 0x108; s_abort_active = false;
     handle_acl_setup_failure(12345);
     assert(!s_acl_setup_failed && !s_ctx.connecting && s_ctx.last_attempt_ms == 12345);
     assert(failed_calls == 1 && failed_reason == 0x108 && failed_pairing);
+    assert(teardown_calls == 1 && teardown_restore && teardown_at == 12345);
+    assert(memcmp(teardown_bda, s_ctx.target, 6) == 0 && ble_policy_calls == 1);
     handle_acl_setup_failure(12346);
-    assert(failed_calls == 1);
+    assert(failed_calls == 1 && teardown_calls == 1);
     s_ctx.connected = true; s_acl_setup_failed = true;
     handle_acl_setup_failure(12347);
-    assert(failed_calls == 1);
+    assert(failed_calls == 1 && teardown_calls == 1);
     s_ctx.connected = false; s_hidd_connected = true; s_acl_setup_failed = true;
     handle_acl_setup_failure(12348);
-    assert(failed_calls == 1);
+    assert(failed_calls == 1 && teardown_calls == 1);
     s_hidd_connected = false; s_ctx.registered = true; s_acl_setup_failed = true;
     handle_acl_setup_failure(12349);
-    assert(failed_calls == 2 && !failed_pairing);
+    assert(failed_calls == 2 && !failed_pairing && teardown_calls == 2);
+    assert(ble_policy_calls == 2);
+    /* Stale failure callbacks during an active teardown abort are ignored. */
+    s_ctx.registered = false; s_ctx.connecting = true; s_abort_active = true;
+    s_acl_setup_failed = true;
+    handle_acl_setup_failure(12350);
+    assert(!s_acl_setup_failed && failed_calls == 2 && teardown_calls == 2);
+    assert(s_ctx.connecting); /* the abort owner clears setup flags */
+    s_abort_active = false;
     /* Only a requested pause with reconnect held closes an active BLE pad. */
     esp_hidh_dev_t pad = {0};
     s_ctx.dev = &pad; s_ctx.connected = true; s_ctx.target_ble = true;
@@ -304,16 +327,22 @@ int main(void) {
     }
     timing_result = -7;
     assert(xbox_ble_request_interval(6) == -7 && timing_requests == 4);
-    /* Forced 7.5 ms open/auth path uses explicit BDA and 100 (1 s) timeout. */
-    uint8_t fast_bda[6] = {9,8,7,6,5,4};
+    /* Explicit-BDA ordinary requests work before xbox_bt reports the pad
+     * connected (used from GAP/HID callbacks during PS3 setup). */
+    uint8_t ordinary_bda[6] = {3,1,4,1,5,9};
     timing_result = 0;
-    assert(xbox_ble_request_fast_interval(NULL) == ESP_ERR_INVALID_ARG);
-    assert(xbox_ble_request_fast_interval(fast_bda) == ESP_OK);
-    assert(timing_requests == 5 && last_timing.min_int == 6 && last_timing.max_int == 6);
-    assert(last_timing.latency == 0 && last_timing.timeout == 100);
-    assert(last_timing.bda[0] == 9 && last_timing.bda[5] == 4);
-    timing_result = -8;
-    assert(xbox_ble_request_fast_interval(fast_bda) == -8 && timing_requests == 6);
+    assert(xbox_ble_request_interval_for(NULL, 24) == ESP_ERR_INVALID_ARG);
+    assert(xbox_ble_request_interval_for(ordinary_bda, 25) == ESP_ERR_INVALID_ARG);
+    assert(timing_requests == 4);
+    timing_connected = false; timing_target = false;
+    assert(xbox_ble_request_interval_for(ordinary_bda, 24) == ESP_OK);
+    assert(timing_requests == 5 && last_timing.min_int == 24 && last_timing.max_int == 24);
+    assert(last_timing.latency == 0 && last_timing.timeout == 600);
+    assert(memcmp(last_timing.bda, ordinary_bda, 6) == 0);
+    timing_result = -9;
+    assert(xbox_ble_request_interval_for(ordinary_bda, 12) == -9);
+    assert(timing_requests == 6);
+    timing_connected = true; timing_target = true; timing_result = 0;
     /* Local timing samples each input once and handles millisecond wrap. */
     bridge_note_ps3_forwarding(0, 0, 200, 1);
     assert(s_state.forwarding_samples == 0);
@@ -381,24 +410,30 @@ actual = "\n".join(function(sig) for sig in (
     "esp_hidh_dev_t *esp_ble_hidh_dev_open(",
 ))
 actual += "\n" + function("static void handle_connected_state(",
-    (Path(__file__).resolve().parents[1] / "main/xbox_bt.c").read_text())
+    (Path(__file__).resolve().parents[1] / "main/bt/xbox/xbox_bt.c").read_text())
 actual += "\n" + function("static void handle_acl_setup_failure(",
-    (Path(__file__).resolve().parents[1] / "main/ps3_bt.c").read_text())
+    (Path(__file__).resolve().parents[1] / "main/bt/ps3/ps3_bt.c").read_text())
 actual += "\n" + function("static void handle_ps3_setup_pause(",
-    (Path(__file__).resolve().parents[1] / "main/xbox_bt.c").read_text())
+    (Path(__file__).resolve().parents[1] / "main/bt/xbox/xbox_bt.c").read_text())
+actual += "\n" + function("esp_err_t xbox_ble_request_interval_for(",
+    (Path(__file__).resolve().parents[1] / "main/bt/xbox/xbox_ble.c").read_text())
 actual += "\n" + function("esp_err_t xbox_ble_request_interval(",
-    (Path(__file__).resolve().parents[1] / "main/xbox_ble.c").read_text())
-actual += "\n" + function("esp_err_t xbox_ble_request_fast_interval(",
-    (Path(__file__).resolve().parents[1] / "main/xbox_ble.c").read_text())
+    (Path(__file__).resolve().parents[1] / "main/bt/xbox/xbox_ble.c").read_text())
 actual += "\n" + function("void bridge_note_ps3_forwarding(",
-    (Path(__file__).resolve().parents[1] / "main/controller_state.c").read_text())
+    (Path(__file__).resolve().parents[1] / "main/input/controller_state.c").read_text())
 actual += "\n" + function("static bool send_input_report(",
-    (Path(__file__).resolve().parents[1] / "main/ps3_bt.c").read_text())
+    (Path(__file__).resolve().parents[1] / "main/bt/ps3/ps3_bt.c").read_text())
 with tempfile.TemporaryDirectory(prefix="ble-recovery-test-") as temp:
     path = Path(temp)
     (path / "test.c").write_text(prefix + actual + suffix)
     subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Wextra",
                     "-Werror", "-fsanitize=address,undefined", "-g",
                     "-I" + str(Path(__file__).resolve().parents[1] / "main"),
+                    "-I" + str(Path(__file__).resolve().parents[1] / "main/input"),
+                    "-I" + str(Path(__file__).resolve().parents[1] / "main/bt/core"),
+                    "-I" + str(Path(__file__).resolve().parents[1] / "main/bt/xbox"),
+                    "-I" + str(Path(__file__).resolve().parents[1] / "main/bt/ps3"),
+                    "-I" + str(Path(__file__).resolve().parents[1] / "main/diag"),
+                    "-I" + str(Path(__file__).resolve().parents[1] / "main/system"),
                     str(path / "test.c"), "-o", str(path / "test")], check=True)
     subprocess.run([str(path / "test")], check=True)

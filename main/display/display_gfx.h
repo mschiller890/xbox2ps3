@@ -27,7 +27,6 @@ void gfx_fill_rect(display_canvas_t *c, int x, int y, int w, int h, bool on);
 void gfx_line(display_canvas_t *c, int x0, int y0, int x1, int y1, bool on);
 
 int gfx_text_width(const char *text, uint8_t scale);
-int gfx_text_height(uint8_t scale);
 int gfx_draw_text(display_canvas_t *c, int x, int y, const char *text,
                   uint8_t scale, bool on);
 void gfx_draw_text_centered(display_canvas_t *c, int y, const char *text,
@@ -39,7 +38,6 @@ void gfx_draw_text_right(display_canvas_t *c, int right_x, int y,
 void gfx_icon_check(display_canvas_t *c, int cx, int cy, bool on);
 void gfx_icon_warning(display_canvas_t *c, int cx, int cy, bool on);
 void gfx_icon_controller(display_canvas_t *c, int cx, int cy, bool on);
-void gfx_icon_bluetooth(display_canvas_t *c, int x, int y, bool on);
 void gfx_anim_dots(display_canvas_t *c, int cx, int cy, uint32_t phase, bool on);
 
 #ifdef __cplusplus

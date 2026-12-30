@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 project = Path(__file__).resolve().parents[1]
-source = (project / "main/ps3_bt.c").read_text()
+source = (project / "main/bt/ps3/ps3_bt.c").read_text()
 
 
 def function(signature):
@@ -19,7 +19,7 @@ def function(signature):
     return source[start:end]
 
 
-header = (project / "main/ps3_bt.h").read_text()
+header = (project / "main/bt/ps3/ps3_bt.h").read_text()
 qos_type = header[header.index("typedef struct {"):header.index("} ps3_qos_state_t;") + len("} ps3_qos_state_t;")]
 with tempfile.TemporaryDirectory(prefix="ps3-qos-test-") as temp:
     p = Path(temp)
@@ -100,5 +100,11 @@ int main(void) {
     subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Wextra",
                     "-Werror", "-fsanitize=address,undefined", "-g",
                     "-I" + str(p), "-I" + str(project / "main"),
+                    "-I" + str(project / "main/bt/core"),
+                    "-I" + str(project / "main/bt/xbox"),
+                    "-I" + str(project / "main/bt/ps3"),
+                    "-I" + str(project / "main/input"),
+                    "-I" + str(project / "main/diag"),
+                    "-I" + str(project / "main/system"),
                     str(p / "test.c"), "-o", str(p / "test")], check=True)
     subprocess.run([str(p / "test")], check=True)

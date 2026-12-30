@@ -1,6 +1,5 @@
 #include "display_gfx.h"
 
-#include <ctype.h>
 #include <string.h>
 
 /* 5x7 pixel font, rows top-to-bottom, bit 4 = leftmost column.
@@ -157,11 +156,6 @@ int gfx_text_width(const char *text, uint8_t scale)
     return n * 6 * scale - scale;
 }
 
-int gfx_text_height(uint8_t scale)
-{
-    return 7 * (scale ? scale : 1);
-}
-
 int gfx_draw_text(display_canvas_t *c, int x, int y, const char *text,
                   uint8_t scale, bool on)
 {
@@ -237,17 +231,6 @@ void gfx_icon_controller(display_canvas_t *c, int cx, int cy, bool on)
     gfx_pixel(c, cx + 5, cy, on);
     gfx_pixel(c, cx + 2, cy + 1, on);
     gfx_pixel(c, cx + 4, cy + 1, on);
-}
-
-void gfx_icon_bluetooth(display_canvas_t *c, int x, int y, bool on)
-{
-    /* Bluetooth rune, 10 x 12. */
-    const int cx = x + 4;
-    gfx_vline(c, cx, y, 12, on);
-    gfx_line(c, cx, y, cx + 4, y + 3, on);
-    gfx_line(c, cx + 4, y + 3, cx - 3, y + 9, on);
-    gfx_line(c, cx, y + 11, cx + 4, y + 8, on);
-    gfx_line(c, cx + 4, y + 8, cx - 3, y + 2, on);
 }
 
 void gfx_anim_dots(display_canvas_t *c, int cx, int cy, uint32_t phase, bool on)

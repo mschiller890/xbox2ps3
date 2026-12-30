@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host tests for the ESP32 latency trace worker and wrappers.
 
-The production worker is extracted from main/latency_trace.c and compiled
+The production worker is extracted from main/diag/latency_trace.c and compiled
 against tiny deterministic FreeRTOS/timer stubs. vTaskDelay() drives scenario
 phases so the worker runs in a single thread with exact, repeatable timestamps.
 """
@@ -59,7 +59,7 @@ typedef enum {
         sdkconfig += "#define CONFIG_BRIDGE_LATENCY_STICK_LOG 1\n"
     (p / "sdkconfig.h").write_text(sdkconfig)
 
-    source = (PROJECT / "main/latency_trace.c").read_text()
+    source = (PROJECT / "main/diag/latency_trace.c").read_text()
     prefix = source[: source.index("void trace_init(void)")]
     # Prefix keeps the opening #ifdef CONFIG_BRIDGE_LATENCY_TRACE.
     harness = (
@@ -331,6 +331,12 @@ int main(int argc, char **argv) {
             "-g",
             "-I" + str(p),
             "-I" + str(PROJECT / "main"),
+            "-I" + str(PROJECT / "main/bt/core"),
+            "-I" + str(PROJECT / "main/bt/xbox"),
+            "-I" + str(PROJECT / "main/bt/ps3"),
+            "-I" + str(PROJECT / "main/input"),
+            "-I" + str(PROJECT / "main/diag"),
+            "-I" + str(PROJECT / "main/system"),
             str(c_file),
             "-o",
             str(exe),
@@ -575,7 +581,7 @@ def test_log_defer_flag(_exe):
     assert re.search(r"^[ \t]+default n[ \t]*$", block.group(0), re.M), (
         f"BRIDGE_LATENCY_LOG_DEFER must default to n:\n{block.group(0)}"
     )
-    source = (PROJECT / "main/latency_trace.c").read_text()
+    source = (PROJECT / "main/diag/latency_trace.c").read_text()
     init = source[source.index("void trace_init(void)"):]
     guard = init.index("#if CONFIG_BRIDGE_LATENCY_LOG_DEFER")
     call = init.index("esp_log_set_vprintf(defer_log)")

@@ -80,7 +80,7 @@ not spill past the screen edges.
    PS3 player port**, e.g. `P3 READY` for player 3 (`P1`–`P7`), or
    `PS3 READY` before the console's LED assignment report has arrived. Other
    footer states are `WAITING FOR PS3`, `WAITING FOR XBOX`,
-   `INITIALIZING DS3`, `SEARCHING XBOX`, `LINK ERROR`, and `NOT READY`.
+   `CONNECTED`, `SEARCHING XBOX`, `LINK ERROR`, and `NOT READY`.
    `P# READY` / `PS3 READY` is shown only after the PS3 link is connected,
    feature `0xF4` was received, and post-F4 input reports were actually sent.
 
@@ -118,10 +118,10 @@ pairing/authenticating/connected/disconnected/pairing failed, PS3
 pairing/connecting/link established/DS3 enabled/ready/disconnected, pairing
 failed, and connection/BT errors. Examples:
 `PAIRING XBOX`, `XBOX AUTH / AUTHENTICATING`, `XBOX CONNECTED`,
-`DEVICE LOST`, `DS3 INIT / PS3 LINK ESTABLISHED`,
+`DEVICE LOST`, `CONNECTED / PS3 LINK ESTABLISHED`,
 `DS3 ENABLED / STARTING INPUT`, `P3 READY! / CONTROLLER ACTIVE` (or
 `PS3 READY!` before the LED report), `PAIRING FAILED`, and
-`CONNECTION ERROR`. Bluetooth connection alone only shows `DS3 INIT`; it does
+`CONNECTION ERROR`. Bluetooth connection alone only shows `CONNECTED`; it does
 **not** show `P# READY!`.
 
 ## Kconfig options

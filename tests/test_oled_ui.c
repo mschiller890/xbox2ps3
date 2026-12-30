@@ -147,6 +147,7 @@ static void test_adapter_status_port(void)
     adapter_status_get(&st);
     CHECK_EQ(st.ps3_port, 0);
     CHECK(strcmp(adapter_ps3_state_label(ADAPTER_PS3_STATE_P2_READY), "READY") == 0);
+    CHECK(strcmp(adapter_ps3_state_label(ADAPTER_PS3_STATE_DS3_INITIALIZING), "CONNECTED") == 0);
 
     char text[24];
     adapter_ps3_state_text(ADAPTER_PS3_STATE_P2_READY, 0, text, sizeof(text));
@@ -265,6 +266,11 @@ static void test_notification_specs(void)
     CHECK(strcmp(spec.line1, "AUTHENTICATING") == 0);
     CHECK(gfx_text_width(spec.title, 2) <= DISPLAY_WIDTH - 10);
     CHECK(spec.dots_anim);
+
+    ev = make_event(ADAPTER_EVT_PS3_CONNECTED, ADAPTER_SOURCE_PS3);
+    CHECK(display_screens_notification_spec(&ev, &spec));
+    CHECK(strcmp(spec.title, "CONNECTED") == 0);
+    CHECK(strcmp(spec.line1, "PS3 LINK ESTABLISHED") == 0);
 
     ev = make_event(ADAPTER_EVT_DS3_ENABLED, ADAPTER_SOURCE_PS3);
     CHECK(display_screens_notification_spec(&ev, &spec));

@@ -243,8 +243,7 @@ bool display_screens_notification_spec(const adapter_event_t *ev,
         return true;
 
     case ADAPTER_EVT_PS3_CONNECTED:
-        /* Link is up, but DS3 initialization is NOT complete yet. */
-        out->title = "DS3 INIT";
+        out->title = "CONNECTED";
         out->line1 = "PS3 LINK ESTABLISHED";
         out->dots_anim = true;
         return true;
@@ -558,7 +557,7 @@ static void dashboard_footer(const adapter_status_t *st, char *out, size_t cap)
         return;
     }
     if (st->xbox_connected && st->ps3_connected && !st->ds3_enabled) {
-        snprintf(out, cap, "INITIALIZING DS3");
+        snprintf(out, cap, "CONNECTED");
         return;
     }
     if (st->xbox_connected && !st->ps3_connected) {

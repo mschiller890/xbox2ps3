@@ -632,7 +632,7 @@ const char *adapter_ps3_state_label(adapter_ps3_state_t state)
     case ADAPTER_PS3_STATE_PAIRING: return "PAIRING";
     case ADAPTER_PS3_STATE_CONNECTING: return "CONNECTING";
     case ADAPTER_PS3_STATE_CONNECTED: return "CONNECTED";
-    case ADAPTER_PS3_STATE_DS3_INITIALIZING: return "DS3 INIT";
+    case ADAPTER_PS3_STATE_DS3_INITIALIZING: return "CONNECTED";
     case ADAPTER_PS3_STATE_P2_READY: return "READY";
     case ADAPTER_PS3_STATE_DISCONNECTED: return "DISCONNECTED";
     case ADAPTER_PS3_STATE_FAILED: return "CONN FAILED";

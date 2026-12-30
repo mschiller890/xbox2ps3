@@ -208,7 +208,7 @@ registration uses the PS3 XMB Bluetooth device menu.
   and status; it is not required for automatic reconnect. If a previously
   F4-confirmed PS3 connects but sends no F4 within 5 seconds, the firmware
   disconnects for retry. A PS3 that has never sent F4 stays connected in
-  `DS3 INIT`, with one warning. This avoids interrupting initial setup; it does
+  `CONNECTED`, with one warning. This avoids interrupting initial setup; it does
   not demonstrate controller support or gameplay acceptance.
 - To remove the saved PS3 address from the ESP32: `ps3 forget`. Also delete
   the device entry on the PS3 if you want a clean re-pair.

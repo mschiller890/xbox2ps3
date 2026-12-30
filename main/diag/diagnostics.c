@@ -555,9 +555,17 @@ static void handle_command(char *line)
         }
         fflush(stdout);
     } else if (strcmp(cmd, "reboot") == 0) {
+        if (ps3_bt_is_connected()) {
+            printf("Closing PS3 link before reboot...\n");
+            fflush(stdout);
+            ps3_bt_request_disconnect();
+            for (int i = 0; i < 15 && ps3_bt_is_connected(); ++i) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+        }
         printf("Rebooting...\n");
         fflush(stdout);
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(300));
         esp_restart();
     } else {
         printf("Unknown command '%s'. Type 'help'.\n", cmd);
@@ -582,6 +590,11 @@ static void diag_task(void *arg)
         return;
     }
 
+    printf("\n");
+    printf("   ▌        ▞▀▖      ▞▀▖\n"
+           "▚▗▘▛▀▖▞▀▖▚▗▘ ▗▘▛▀▖▞▀▘ ▄▘\n"
+           "▗▚ ▌ ▌▌ ▌▗▚ ▗▘ ▙▄▘▝▀▖▖ ▌\n"
+           "▘ ▘▀▀ ▝▀ ▘ ▘▀▀▘▌  ▀▀ ▝▀ \n");
     printf("\nSerial diagnostic console ready. Type 'help' for commands.\n");
     printf("quiet on; reports are change-driven. Type status or latency to inspect.\n");
     printf("xbox-ps3> ");

@@ -195,7 +195,8 @@ registration uses the PS3 XMB Bluetooth device menu.
 
 - The last PS3 Bluetooth address is saved in NVS, and the bridge automatically
   pages it after link loss or ESP32 reboot, just like the saved Xbox
-  controller. Retries back off from 5 to 60 seconds.
+  controller. Until the first successful link after boot, retries stay at
+  2 seconds; after that they back off from 5 to 60 seconds.
 - The PS3's Bluetooth address is captured from the incoming Classic ACL
   connection when the PS3 connects to the bridge. The console MAC can also be
   set manually with `ps3 connect <MAC>` if needed.

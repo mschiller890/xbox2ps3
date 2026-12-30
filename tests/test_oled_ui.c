@@ -689,8 +689,8 @@ static void test_system(void)
     display_render_system(&base, &st, &b, 3);
     CHECK(canvas_pixels(&base) > 0);
     CHECK(gfx_get_pixel(&base, 0, 0));
-    /* Bottom margin below row 5 stays clear. */
-    for (int y = 54; y < DISPLAY_HEIGHT; y++) {
+    /* Bottom margin below row 6 stays clear. */
+    for (int y = 63; y < DISPLAY_HEIGHT; y++) {
         for (int x = 0; x < DISPLAY_WIDTH; x++) {
             CHECK(!gfx_get_pixel(&base, x, y));
         }
@@ -738,6 +738,18 @@ static void test_system(void)
     CHECK_EQ(region_edge_pixels(&c, 47, 53, 125, 127), 0);
     b.latency.metric[LAT_RX_INTERVAL].sum = 8000u * 100u;
     b.latency.metric[LAT_TX_INTERVAL].sum = 10000u * 100u;
+
+    /* Row 6 contains chip temperature. */
+    host_stubs_set_temperature_c(77.0f);
+    display_render_system(&c, &st, &b, 3);
+    CHECK(region_diff(&base, &c, 56, 63) > 0);
+    CHECK_EQ(region_diff(&base, &c, 0, 55), 0);
+    host_stubs_set_temperature_available(false);
+    display_render_system(&c, &st, &b, 3);
+    CHECK(region_diff(&base, &c, 56, 63) > 0);
+    CHECK_EQ(region_diff(&base, &c, 0, 55), 0);
+    host_stubs_set_temperature_available(true);
+    host_stubs_set_temperature_c(42.0f);
 
     /* OLED error/disabled/init states and extreme uptime format. */
     st.oled_state = ADAPTER_PERIPH_ERROR;

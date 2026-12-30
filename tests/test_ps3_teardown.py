@@ -32,8 +32,11 @@ for token in (
     "PS3_CONNECT_TIMEOUT_MS",
     "PS3_INCOMING_ACL_TIMEOUT_MS",
     "PS3_TEARDOWN_GRACE_MS",
+    "PS3_BOOT_RECONNECT_DELAY_MS",
 ):
     assert token in ps3, token
+# Before the first successful PS3 link after boot, retries must not back off.
+assert "s_ctx.connect_count == 0" in ps3
 # The new-peer NVS write must run in ps3_task, not the GAP callback.
 gap_start = ps3.index("void ps3_bt_on_gap_event(")
 gap_brace = ps3.index("{", gap_start)

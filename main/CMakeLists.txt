@@ -20,6 +20,7 @@ idf_component_register(
         "diag/diagnostics.c"
         "system/nvs_config.c"
         "system/adapter_events.c"
+        "system/temperature.c"
         "status/adapter_status.c"
         "display/display_gfx.c"
         "display/display_screens.c"

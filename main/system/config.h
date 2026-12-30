@@ -41,6 +41,7 @@
 #define PS3_INCOMING_ACL_TIMEOUT_MS 20000   /* PS3-initiated ACL + HID setup */
 #define PS3_TEARDOWN_GRACE_MS       3000    /* wait for stack teardown/ACL drop */
 #define PS3_RECONNECT_DELAY_MS      5000
+#define PS3_BOOT_RECONNECT_DELAY_MS 2000    /* until the first PS3 link after boot */
 #define PS3_CONNECT_BACKOFF_MAX_MS  60000
 
 /* E5 only changes the BLE interval; reporting rate remains unchanged. */

@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "ps3_port.h"
+#include "temperature.h"
 #include "sdkconfig.h"
 
 #include "esp_chip_info.h"
@@ -816,4 +817,14 @@ void display_render_system(display_canvas_t *c,
         snprintf(right, sizeof(right), "%s", proc);
     }
     draw_field_pair(c, 47, left, right);
+
+    /* Row 6: chip temperature */
+    float temp_c;
+    if (bridge_temperature_read_c(&temp_c)) {
+        int temp_c_i = (int)(temp_c >= 0.0f ? temp_c + 0.5f : temp_c - 0.5f);
+        snprintf(left, sizeof(left), "TEMP %dC", temp_c_i);
+    } else {
+        snprintf(left, sizeof(left), "TEMP --");
+    }
+    draw_field_pair(c, 56, left, "");
 }

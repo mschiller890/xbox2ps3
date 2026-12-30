@@ -680,6 +680,13 @@ static bool send_input_report(bool pre_enable)
 
 static void bump_retry_backoff(void)
 {
+    /* After an abrupt adapter reset the PS3 may still be releasing a stale
+     * ACL. Keep retries at the short boot interval until a link succeeds,
+     * then use the normal backoff for later outages. */
+    if (s_ctx.connect_count == 0) {
+        s_ctx.retry_delay_ms = PS3_BOOT_RECONNECT_DELAY_MS;
+        return;
+    }
     uint32_t d = s_ctx.retry_delay_ms;
     if (d < PS3_RECONNECT_DELAY_MS) {
         d = PS3_RECONNECT_DELAY_MS;
@@ -1241,8 +1248,11 @@ static void ps3_task(void *arg)
                 apply_xbox_ble_policy();
             } else {
                 uint32_t delay = s_ctx.retry_delay_ms;
-                if (delay < PS3_RECONNECT_DELAY_MS) {
-                    delay = PS3_RECONNECT_DELAY_MS;
+                uint32_t min_delay = (s_ctx.connect_count == 0)
+                                         ? PS3_BOOT_RECONNECT_DELAY_MS
+                                         : PS3_RECONNECT_DELAY_MS;
+                if (delay < min_delay) {
+                    delay = min_delay;
                 }
                 if (!connecting && !incoming_acl && !acl_up &&
                     want_connect && has_target && s_started &&
@@ -1307,7 +1317,7 @@ esp_err_t ps3_bt_start(void)
         s_ctx.has_target = true;
         s_ctx.registered = registered;
         s_ctx.want_connect = true;
-        s_ctx.retry_delay_ms = PS3_RECONNECT_DELAY_MS;
+        s_ctx.retry_delay_ms = PS3_BOOT_RECONNECT_DELAY_MS;
         bridge_set_ps3_mac(pmac);
         adapter_status_set_ps3_mac(pmac);
         if (registered) {
